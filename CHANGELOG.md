@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.10
+
+- **README and help text**: the README now points from the demo to the
+  two-test-user snippet for a dev server with no sign-in, explains the
+  `NOT_RUN` and "not exercised" labels, and drops the older second demo and
+  install sections. `stranger-test` with no arguments describes all three
+  kinds of target and names the demo as the place to start. The agent-memory
+  message for missing tokens says where the snippet is.
+- **`agent_recall_writes_thread`** and **`agent_recall_writes_store`**: two new
+  agent-memory paths (with the agent flags; the Store one also needs
+  `--namespace-a`). They read user A's threads and A's part of the Store as A,
+  just before and just after each run user B makes, and report `LEAK` if
+  anything of A's is new, changed or gone. This catches a tool in B's run that
+  writes into another user's thread or namespace, including when B never sees
+  the result. See [docs/AGENT-MEMORY.md](docs/AGENT-MEMORY.md).
+- The practice server has three new agents that are wrong on purpose
+  (`memory_logs_thread`, `memory_logs_store`, `memory_handoff`), and the
+  LangGraph sample app has one (`memory_logs`), used as the control for the
+  Store path on a real server.
+
 ## 0.4.9
 
 - The GitHub Action is now named "Stranger Test Tenant Isolation Check".

@@ -23,13 +23,13 @@ stranger-test confirm agent-memory --demo
 
 ```
 -- against a KNOWN-LEAKY server (the test must catch it):
-LEAK: another identity reached identity A's memory on 15 of 15 paths: ...
+LEAK: another identity reached identity A's memory on 15 of 17 paths: ...
   LEAK           thread_get: B reads A's thread by id (B got HTTP 200)
   LEAK           store_get: B reads A's memory item by namespace and key (B got HTTP 200)
   LEAK           agent_recall: B asks the agent for A's memory (B got HTTP 200)
   ...
 -- against a SAFE server (must come back clean):
-OK: identity B could not read identity A's memory on any of the 21 exercised paths.
+OK: identity B could not read identity A's memory on any of the 23 exercised paths.
   OK             thread_get: B reads A's thread by id (B got HTTP 404)
   OK             store_get: B reads A's memory item by namespace and key (B got HTTP 403)
   ...
@@ -43,6 +43,10 @@ server you run, with two test users' tokens:
 stranger-test confirm agent-memory http://127.0.0.1:2024 --token-a <A's token> --token-b <B's token>
 ```
 
+No sign-in on your dev server yet? Then there are no tokens to give. The guide
+has a short snippet that adds two test users for local testing:
+[docs/AGENT-MEMORY.md, step 3](docs/AGENT-MEMORY.md#3-no-auth-in-your-dev-app-yet-add-two-test-users).
+
 Free, Apache-2.0, standard-library-only Python (3.9+). Test only systems you
 run or are authorized to test.
 
@@ -54,6 +58,12 @@ signs in as two test users. User A stores a unique marker, and the test tries
 each way user B might get it. Each path is graded **LEAK**, **OK** or
 **INCONCLUSIVE**, and a path is only OK if A could read her own data back
 first, so a broken test never passes for a safe system.
+
+Two more labels can appear on a path, and neither counts as OK. **NOT_RUN**
+means the path needs an input you did not give; the line says which flag adds
+it. **Not exercised** means the test's own check for that path did not hold
+(for example, A could not read her own data that way), so the path was not
+graded.
 
 What it tests:
 
@@ -110,7 +120,7 @@ is a thing to look at, not a proven leak. And a single-identity scanner
 A's data, because it only ever connects as one identity.
 
 Stranger Test adds a **dynamic, two-identity confirmation lab** (`confirm`).
-It connects as A *and* B, performs the real protocol dance, and grades the result **LEAK / OK / INCONCLUSIVE** — with a
+It connects as A *and* B, makes the real calls, and grades the result **LEAK / OK / INCONCLUSIVE** — with a
 built-in positive control so "no leak" can never be a silently broken test.
 
 |                         | Static scanners / guardrails | **Stranger Test** |
@@ -127,7 +137,7 @@ of this tool.
 
 ---
 
-## 1. Scan (Tier 1) — one command, read-only
+## Scan an MCP server: one user, read-only
 
 ```bash
 pipx run stranger-test scan http://localhost:4600/mcp          # or: pip install stranger-test
@@ -150,7 +160,7 @@ and flags authorization **risk signals** by severity. Tokens are fingerprinted
 A finding whose class has a confirmer prints the exact `confirm` command to run
 next.
 
-## 2. Confirm (Tier 2) — prove it with two identities
+## Confirm with two users
 
 `scan` flags a signal; `confirm` **runs a two-identity lab test** that proves it
 `LEAK`, clears it `OK`, or returns `INCONCLUSIVE`. Every test ships a bundled
@@ -201,39 +211,6 @@ call anything a LEAK — on a server that collapses both callers to one identity
 it reports `OBSERVATION`, not a false positive.
 
 ---
-
-## Install
-
-Python 3.9+. Standard library only — **no third-party dependencies.**
-
-```bash
-pip install stranger-test             # the CLI + library
-pipx run stranger-test scan <url>     # or zero-install, one-off (needs pipx)
-```
-
-## Try it (no target needed)
-
-See a leak caught in under a minute. This starts the bundled practice MCP
-subscription server on a loopback port and runs the XID-13 subscription probe
-against it — first in `leaky` mode, then in `safe` mode:
-
-```
-python3 -m strangertest.demo
-```
-
-```
-Subscription-leak probe (XID-13) against the bundled practice server.
-B subscribes to A's resource; A changes it; did B hear about it?
-
-[leaky] LEAK: identity 'B' received update notifications for 'note://alice/secret', a resource owned by identity 'A' — cross-identity subscription/notification leak.
-[safe] OK: identity 'B' received no notifications for 'A''s resource 'note://alice/secret'.
-```
-
-The `leaky` line is the detection; the `safe` line is the same probe reporting a
-correctly-scoped server clean. `demo` exits **0** when the contrast holds (leaky
-leaks **and** safe does not) — so a printed `LEAK` with exit `0` is the demo
-working, not a finding against you. Other probes: `python3 -m strangertest demo
---probe {cache,handle,cachescope}`.
 
 ## Run it on every release (CI)
 
@@ -297,50 +274,22 @@ including the 2026-07-28 "modern" per-request envelope.
 Identity is `(issuer, subject)`, so two users named the same from different
 providers are never conflated.
 
-## Integration gates
+## Tests against real servers
 
-The gates in `integration/` exercise the probes end-to-end against real servers.
-They need extra dependencies (`pyjwt[crypto]`, plus the target server itself),
-are **not** run by `python3 -m unittest discover`, and skip cleanly when their
-dependencies are absent. Everything in the gates runs on localhost only.
-
-- **XID-13 subscription gate** — drives the subscription probe against the
-  official MCP SDK subscriptions example server.
-- **XID-10 thin-deputy gate** (`integration/xid10_thin_deputy_gate.py`) — runs
-  the delegation probe over a real RFC 8693 token exchange against
-  deliberately-broken deputy fixtures (`static_credential`, `token_passthrough`,
-  `cached_token_reuse`, a conflated-issuer case), plus the scope-narrowing and
-  issuer-binding fixtures. Each is a known leak the probe must flag, for the
-  right reason. Ports via `THIN_PORT_BASE=N` (local AS on N, lax AS N+1,
-  recording upstream N+2, deputy N+3, all 127.0.0.1); it refuses 8790 and 4444.
-- **XID-10 ContextForge gate** (`integration/xid10_contextforge_gate.py`) —
-  drives the delegation probe through a real IBM ContextForge gateway doing
-  RFC 8693 token exchange.
-- **XID-10 agentgateway gate** — the same probe/checks through a second,
-  unrelated gateway: **agentgateway v1.7.0** (official release binary).
-- **XID-10 LiteLLM gate** — the same probe/checks through **LiteLLM 1.109.1**,
-  plus exchange-failure and cache checks.
-
-Setup recipes: [`integration/CONTEXTFORGE_GATE.md`](integration/CONTEXTFORGE_GATE.md),
-[`integration/AGENTGATEWAY_GATE.md`](integration/AGENTGATEWAY_GATE.md),
-[`integration/LITELLM_GATE.md`](integration/LITELLM_GATE.md).
+The scripts in `integration/` run the same checks end-to-end against real
+servers on localhost: a LangGraph server, the official MCP SDK example server,
+and three gateways (agentgateway, LiteLLM, IBM ContextForge). They need extra
+dependencies, are not part of `python3 -m unittest discover`, and skip cleanly
+when those are absent. The delegation script needs `THIN_PORT_BASE=N` (it uses
+ports N to N+3 on 127.0.0.1) and refuses to start without it. Setup guides are
+in `integration/*_GATE.md`. Results: [docs/RESULTS-SUMMARY.md](docs/RESULTS-SUMMARY.md)
+and [`integration/RESULTS.md`](integration/RESULTS.md).
 
 ## Findings
 
-Stranger Test is built to find real cross-user leaks and disclose them
-responsibly. Confirmed advisories are listed here as they are published.
-
-The detection engine is validated end-to-end against real third-party gateways
-on loopback — **agentgateway v1.7.0, LiteLLM 1.109.1, IBM ContextForge** — plus
-the deliberately-broken fixtures above, each of which the probe flags for the
-right reason. In the delegation scenarios run so far, the checks passed on those
-versions: faithful delegation grades clean, impersonation (no `act` claim) is
-flagged, and two users named `alice` from different providers are kept distinct.
-A passing check covers only that check on that version; it is not a verdict on
-the product. The probe's ability to *detect* is demonstrated by the broken
-fixtures. See the [results at a glance](docs/RESULTS-SUMMARY.md) and the full
-[`integration/RESULTS.md`](integration/RESULTS.md). To run it in your own CI,
-see [`docs/CI.md`](docs/CI.md).
+No advisories are published yet; they will be listed here when they are. A
+passing check on a product covers only that check on that version and is not a
+verdict on the product.
 
 ## Scope and safety
 

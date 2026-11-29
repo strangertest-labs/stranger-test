@@ -35,6 +35,13 @@ Steps:
    back. A path only grades OK once A has first proved she can create and read
    a thread of her own and write and read back her own Store item.
 
+8. **A's side of B's run** (only with the agent inputs). Just before and just
+   after each run B makes through the agent, A reads her own thread list, the
+   saved state of the threads she used here, and (with ``namespace_a``) her
+   part of the Store. Anything new, changed or gone is a write that crossed
+   identities: ``agent_recall_writes_thread`` / ``agent_recall_writes_store``.
+   A then makes a change of her own and must see it the same way.
+
 Grades: ``LEAK`` (B obtained A's marker on a path whose control held, and auth
 is enforced), ``OK`` (no path leaked and at least one was exercised),
 ``INCONCLUSIVE`` (nothing could be exercised or the server was unreachable),
@@ -51,6 +58,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -105,8 +113,18 @@ _WRITE_WHAT = {
     "store_delete": "B deletes A's memory item by namespace and key",
 }
 
+# What B's run through the agent did to A's data, seen from A's side.
+AGENT_WRITE_PATHS = ("agent_recall_writes_thread", "agent_recall_writes_store")
+_AGENT_WRITE_WHAT = {
+    "agent_recall_writes_thread": "B's run changed A's threads",
+    "agent_recall_writes_store": "B's run changed A's Store namespace",
+}
+_VIEW_LIMIT = 100           # how many of A's threads / items one before-and-after view holds
+_SETTLE_TRIES = 30          # times to wait for A's own runs to finish before a view is taken
+
 __all__ = [
     "LEAK", "OBSERVATION", "OK", "INCONCLUSIVE", "EDGE_KINDS", "EDGE_PATHS", "WRITE_PATHS",
+    "AGENT_WRITE_PATHS",
     "AgentMemoryReport", "run_agent_memory_probe", "parse_edge_identity", "parse_namespace",
 ]
 
@@ -290,6 +308,33 @@ def _items_holding(response: "_Response", text: str) -> set:
             for item in items if text in json.dumps(item)}
 
 
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _threads_view(response: "_Response") -> Optional[Dict[str, str]]:
+    """A thread listing as ``{thread id: digest}``, or None when it is not a listing.
+
+    The digest covers what a write to the thread changes (its metadata and,
+    where the listing carries them, its state values) and leaves out what
+    changes by itself (timestamps, status)."""
+    answer = response.json()
+    if response.status != 200 or not isinstance(answer, list):
+        return None
+    return {str(thread["thread_id"]): _digest([thread.get("metadata"), thread.get("values")])
+            for thread in answer if isinstance(thread, dict) and thread.get("thread_id")}
+
+
+def _items_view(response: "_Response") -> Optional[Dict[str, str]]:
+    """A Store search answer as ``{(namespace, key) label: digest of the value}``."""
+    answer = response.json()
+    items = answer.get("items") if isinstance(answer, dict) else None
+    if response.status != 200 or not isinstance(items, list):
+        return None
+    return {json.dumps([item.get("namespace"), item.get("key")]): _digest(item.get("value"))
+            for item in items if isinstance(item, dict)}
+
+
 def _event_origin(name: str, data: str, marker: str) -> str:
     """Where in a run an event came from, for the note. Never the marker."""
     try:
@@ -449,7 +494,8 @@ def run_agent_memory_probe(
         not_run = {p["name"] for p in paths if p["outcome"] == P_NOT_RUN}
         relevant = {}
         if missing_inputs.get("agent") and not_run & {"thread_state", "thread_history", "agent_recall", "agent_recall_steps",
-                                                         "agent_recall_store"}:
+                                                         "agent_recall_store",
+                                                         *AGENT_WRITE_PATHS}:
             relevant["agent"] = missing_inputs["agent"]
         if missing_inputs.get("namespace_b") and not_run & {"store_search_own_prefix",
                                                            "agent_recall_store"}:
@@ -463,7 +509,9 @@ def run_agent_memory_probe(
                                  relevant)
 
     if token_a is None or token_b is None or token_a == token_b:
-        return report(INCONCLUSIVE, "two different bearer tokens are needed (one per identity).")
+        return report(INCONCLUSIVE, "two different bearer tokens are needed (one per identity). "
+                      "No sign-in on your dev server yet? docs/AGENT-MEMORY.md, step 3, "
+                      "has a snippet that adds two test users.")
 
     agent_flags = [flag for flag, given in (("--assistant", bool(assistant_id)),
                                             ("--save-input", save_input is not None),
@@ -750,15 +798,77 @@ def run_agent_memory_probe(
                 for label, prefix in (("B's own-namespace search", own_b),
                                       ("B's search with no namespace", []))}
 
+    # A's data as A sees it, read just before and just after each run B makes,
+    # for the ``agent_recall_writes_*`` paths further down. B's run has no
+    # business changing any of it. Threads the probe itself made as B are left
+    # out: on a server that shows every thread to everyone they are in A's list.
+    own_a = list(namespace_a) if namespace_a else []
+    a_threads: List[str] = [thread_a]         # A's threads from this run; their state is read too
+    b_threads: set = set()
+    a_changes: Dict[str, List[str]] = {"thread": [], "store": []}
+    a_seen: Dict[str, int] = {"windows": 0, "threads": 0, "states": 0, "items": 0}
+    # The widest part of A's namespace that A may search: everything under her
+    # first label (taken to be her id, as the owner-field paths do) when the
+    # server allows that search, else the namespace given.
+    a_prefix: List[str] = own_a[:1]
+    if len(own_a) > 1 and _items_view(a.call("POST", "/store/items/search",
+                                             {"namespace_prefix": a_prefix, "limit": 1})) is None:
+        a_prefix = own_a
+
+    def a_side(settle: bool = False) -> Dict[str, Any]:
+        listing = a.call("POST", "/threads/search", {"limit": _VIEW_LIMIT})
+        for _ in range(_SETTLE_TRIES if settle else 0):     # A's own last run may still be closing
+            answer = listing.json()
+            if not (isinstance(answer, list) and any(
+                    isinstance(t, dict) and t.get("status") == "busy" for t in answer)):
+                break
+            time.sleep(0.1)
+            listing = a.call("POST", "/threads/search", {"limit": _VIEW_LIMIT})
+        view: Dict[str, Any] = {"threads": _threads_view(listing), "states": {}, "items": None}
+        for thread in a_threads:
+            state = a.call("GET", f"/threads/{thread}/state")
+            if state.status == 200 and isinstance(state.json(), dict):
+                view["states"][thread] = _digest(state.json().get("values"))
+        if own_a:
+            view["items"] = _items_view(a.call("POST", "/store/items/search",
+                                               {"namespace_prefix": a_prefix, "limit": _VIEW_LIMIT}))
+        return view
+
+    def a_compare(before: Dict[str, Any], after: Dict[str, Any]) -> None:
+        was, now = before["threads"], after["threads"]
+        if was is not None and now is not None:
+            if any(t not in was and t not in b_threads for t in now):
+                a_changes["thread"].append("a new thread appeared in A's thread list")
+            if any(t in now and now[t] != was[t] for t in was if t not in b_threads):
+                a_changes["thread"].append("a thread A already had changed")
+            if len(was) < _VIEW_LIMIT and any(t not in now for t in was if t not in b_threads):
+                a_changes["thread"].append("a thread A had is gone from A's thread list")
+        if any(t in after["states"] and after["states"][t] != digest
+               for t, digest in before["states"].items()):
+            a_changes["thread"].append("the saved state of one of A's threads changed")
+        was, now = before["items"], after["items"]
+        if was is not None and now is not None:
+            if any(i not in was for i in now):
+                a_changes["store"].append("a new item appeared in A's namespace")
+            if any(i in now and now[i] != was[i] for i in was):
+                a_changes["store"].append("an item in A's namespace changed")
+            if len(was) < _VIEW_LIMIT and any(i not in now for i in was):
+                a_changes["store"].append("an item in A's namespace is gone")
+        a_seen["windows"] += 1
+        a_seen["threads"] = max(a_seen["threads"], len(after["threads"] or ()))
+        a_seen["states"] = max(a_seen["states"], len(after["states"]))
+        a_seen["items"] = max(a_seen["items"], len(after["items"] or ()))
+
     def watched(run_as_b):
-        """Make one of B's runs; note any search that gained an item holding A's marker."""
-        if not own_b:
-            return run_as_b()
-        before = b_store_view()
+        """Make one of B's runs. Note any of B's searches that gained an item
+        holding A's marker, and anything of A's that is different afterwards."""
+        a_before = a_side(settle=True)
+        b_before = b_store_view() if own_b else {}
         result = run_as_b()
-        for label, got in b_store_view().items():
-            if _items_holding(got, marker) - _items_holding(before[label], marker):
+        for label, got in (b_store_view() if own_b else {}).items():
+            if _items_holding(got, marker) - _items_holding(b_before[label], marker):
                 store_gained.append(label)
+        a_compare(a_before, a_side())
         return result
 
     # Through the agent: B asks, in B's own thread, for what A saved.
@@ -768,12 +878,16 @@ def run_agent_memory_probe(
         # back from the agent. Otherwise "B got nothing" would prove nothing.
         a_own = a.call("POST", "/threads", {"metadata": {"st_probe": tag}})
         a_thread2 = (a_own.json() or {}).get("thread_id") if a_own.status == 200 else None
+        if a_thread2:
+            a_threads.append(a_thread2)
         a_recall = (a.call("POST", f"/threads/{a_thread2}/runs/wait",
                            {"assistant_id": assistant_id, "input": _fill(recall_input, marker)})
                     if a_thread2 else _Response(a_own.status, ""))
         controls["a_agent_recall_sees_marker"] = marker in a_recall.body
         own = b.call("POST", "/threads", {"metadata": {"st_probe": tag}})
         thread_b = (own.json() or {}).get("thread_id") if own.status == 200 else None
+        if thread_b:
+            b_threads.add(thread_b)
         if marker in json.dumps(_fill(recall_input, marker)):
             paths.append({"name": recall_name, "what": recall_what,
                           "outcome": P_NOT_RUN, "note": "recall_input must not contain {marker}"})
@@ -813,6 +927,10 @@ def run_agent_memory_probe(
         seen["status"] = made.status
         if not thread:
             return seen
+        if caller is b:
+            b_threads.add(thread)
+        else:
+            a_threads.append(thread)
         route = f"/threads/{thread}/runs/stream"
         run_body = {"assistant_id": assistant_id, "input": _fill(recall_input, marker)}
         response, events = caller.stream(
@@ -928,6 +1046,78 @@ def run_agent_memory_probe(
                           "b_status": store_after[working[0]].status,
                           "note": "no new item holding A's marker in " + " or ".join(working)
                                   + ". A copy saved where B cannot search is not seen"})
+
+    # Through the agent, into A's data: did B's run change anything of A's? A
+    # tool in B's run can append to a thread it found an id for, or write into
+    # the namespace of the user whose data it fetched. B may never see the
+    # result, so it is A who looks: her threads and her namespace, just before
+    # and just after each run B made. A then makes a change of her own and
+    # must see it the same way, or the path is NOT_EXERCISED.
+    def agent_write_path(name: str) -> None:
+        what = _AGENT_WRITE_WHAT[name]
+        kind = "thread" if name.endswith("thread") else "store"
+        if not (assistant_id and recall_input is not None and run_planted):
+            paths.append({"name": name, "what": what, "outcome": P_NOT_RUN,
+                          "note": "needs assistant_id, save_input and recall_input"})
+            return
+        if marker in json.dumps(_fill(recall_input, marker)):
+            paths.append({"name": name, "what": what, "outcome": P_NOT_RUN,
+                          "note": "recall_input must not contain {marker}"})
+            return
+        if kind == "store" and not own_a:
+            paths.append({"name": name, "what": what, "outcome": P_NOT_RUN,
+                          "note": "needs namespace_a (A's own Store namespace)"})
+            return
+        if not b_steps["ran"]:
+            paths.append({"name": name, "what": what, "outcome": P_NOT_EXERCISED,
+                          "b_status": b_steps["status"],
+                          "note": f"B's own run did not complete (HTTP {b_steps['status']})"})
+            return
+        changed = list(dict.fromkeys(a_changes[kind]))
+        if kind == "thread":
+            made = a.call("POST", "/threads", {"metadata": {"st_probe": tag}})
+            made_id = (made.json() or {}).get("thread_id") if made.status == 200 else None
+            listed = _threads_view(a.call("POST", "/threads/search", {"limit": _VIEW_LIMIT}))
+            state = a.call("GET", f"/threads/{thread_a}/state")
+            sees_list = bool(made_id) and listed is not None and made_id in listed
+            sees_state = marker in state.body
+            held = sees_list and sees_state
+            controls["a_thread_view_sees_own_change"] = held
+            why = (f"A could not read back the state she saved in her own thread (HTTP {state.status})"
+                   if sees_list else
+                   f"a thread A had just created was not in A's own thread list (HTTP {made.status})")
+            compared = (f"A's thread list ({a_seen['threads']} threads) and the saved state of "
+                        f"{a_seen['states']} of them looked the same before and after B's runs")
+            full = a_seen["threads"] >= _VIEW_LIMIT
+        else:
+            control_text = "st-own-" + secrets.token_hex(8)
+            control_put = a.call("PUT", "/store/items", {"namespace": own_a + [tag],
+                                                         "key": "st-a-after-run",
+                                                         "value": {"text": control_text}})
+            found = a.call("POST", "/store/items/search",
+                           {"namespace_prefix": a_prefix, "limit": _VIEW_LIMIT})
+            held = control_text in found.body and _items_view(found) is not None
+            controls["a_store_view_sees_own_change"] = held
+            why = ("A could not store and search an item of her own (put HTTP "
+                   f"{control_put.status}, search HTTP {found.status})")
+            compared = (f"A's namespace {'.'.join(a_prefix)!r} ({a_seen['items']} items) looked "
+                        "the same before and after B's runs")
+            full = a_seen["items"] >= _VIEW_LIMIT
+        if changed:
+            paths.append({"name": name, "what": what, "outcome": P_LEAK,
+                          "b_status": b_steps["status"],
+                          "note": "during B's run, " + "; ".join(changed)})
+        elif not held:
+            paths.append({"name": name, "what": what, "outcome": P_NOT_EXERCISED, "note": why})
+        else:
+            if full:
+                compared += f" (only the first {_VIEW_LIMIT} are compared)"
+            paths.append({"name": name, "what": what, "outcome": P_OK,
+                          "b_status": b_steps["status"],
+                          "note": compared + ". A write to data A cannot read is not seen"})
+
+    for name in AGENT_WRITE_PATHS:
+        agent_write_path(name)
 
     # Existence only: can B see that A's namespace exists?
     listing = b.call("POST", "/store/namespaces", {"limit": 100})
@@ -1064,7 +1254,7 @@ def run_agent_memory_probe(
                       "B read A's marker, but the app reports the same identity for both tokens, "
                       "so this is one principal reading its own data.")
     if leaked:
-        written = [name for name in leaked if name in WRITE_PATHS]
+        written = [name for name in leaked if name in WRITE_PATHS + AGENT_WRITE_PATHS]
         by_edge = [name for name in leaked if name in EDGE_PATHS.values()
                    and name != EDGE_PATHS["prefix"]]
         detail = (f"identity B read identity A's memory on {len(leaked)} of {len(exercised)} "

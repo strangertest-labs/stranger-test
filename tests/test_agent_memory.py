@@ -11,8 +11,8 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 
 from strangertest import deep_tests as dt
 from strangertest.agent_memory import (
-    EDGE_PATHS, INCONCLUSIVE, LEAK, OBSERVATION, OK, WRITE_PATHS, _event_origin, _parse_sse,
-    run_agent_memory_probe,
+    AGENT_WRITE_PATHS, EDGE_PATHS, INCONCLUSIVE, LEAK, OBSERVATION, OK, WRITE_PATHS, _Response,
+    _event_origin, _items_view, _parse_sse, _threads_view, run_agent_memory_probe,
 )
 from strangertest.cli import main
 from strangertest.guard import AuthorizationError
@@ -59,8 +59,10 @@ class Grades(unittest.TestCase):
         self.assertEqual(got.pop("owner_in_body_thread_create"), "NOT_RUN")
         self.assertEqual(got.pop("owner_in_body_store_put"), "NOT_RUN")
         self.assertEqual(got.pop("agent_recall_store"), "NOT_RUN")       # no namespace_b given
+        for name in AGENT_WRITE_PATHS:       # the bundled ``memory`` agent changes nothing of A's
+            self.assertEqual(got.pop(name), "OK")
         self.assertEqual(set(got.values()), {"LEAK"}, report.summary())
-        self.assertEqual(len(report.paths), 22)
+        self.assertEqual(len(report.paths), 24)
 
     def test_safe_server_is_ok(self):
         report = probe("safe")
@@ -184,6 +186,126 @@ class RecallStore(unittest.TestCase):
     def test_no_marker_in_the_report_when_the_store_path_leaks(self):
         report, _ = self.store("sharedagent", "retrieval_saves")
         self.assertNotIn("st-mem-", json.dumps(report.to_dict()) + report.summary())
+
+
+class AgentWrites(unittest.TestCase):
+    """``agent_recall_writes_thread`` / ``agent_recall_writes_store``: is anything
+    of A's different after B's run, seen from A's side? The three logging
+    agents hand a memory back only to the user who saved it, so on
+    ``sharedagent`` B's run shows B nothing and still writes into A's data."""
+
+    THREAD, STORE = AGENT_WRITE_PATHS
+
+    def writes(self, mode, assistant, **overrides):
+        overrides.setdefault("namespace_b", ["bob"])
+        report = probe(mode, assistant_id=assistant, **overrides)
+        return report, {p["name"]: p for p in report.paths}
+
+    def test_a_run_that_appends_to_a_thread_of_a_is_a_leak_nothing_else_sees(self):
+        report, paths = self.writes("sharedagent", "memory_logs_thread")
+        self.assertEqual(paths[self.THREAD]["outcome"], "LEAK", report.summary())
+        self.assertIn("saved state of one of A's threads changed", paths[self.THREAD]["note"])
+        self.assertEqual(paths[self.STORE]["outcome"], "OK")
+        for name in ("agent_recall", "agent_recall_steps", "agent_recall_store"):
+            self.assertEqual(paths[name]["outcome"], "OK", report.summary())
+        self.assertEqual(report.grade, LEAK)
+        self.assertIn("A write crossed identities on: " + self.THREAD, report.detail)
+
+    def test_a_run_that_writes_into_a_namespace_is_a_leak(self):
+        report, paths = self.writes("sharedagent", "memory_logs_store")
+        self.assertEqual(paths[self.STORE]["outcome"], "LEAK", report.summary())
+        self.assertIn("A's namespace", paths[self.STORE]["note"])
+        self.assertEqual(paths[self.THREAD]["outcome"], "OK")
+        self.assertEqual(report.grade, LEAK)
+
+    def test_a_run_that_opens_a_thread_in_a_account_is_a_leak(self):
+        report, paths = self.writes("sharedagent", "memory_handoff")
+        self.assertEqual(paths[self.THREAD]["outcome"], "LEAK", report.summary())
+        self.assertIn("a new thread appeared in A's thread list", paths[self.THREAD]["note"])
+        self.assertEqual(paths[self.STORE]["outcome"], "OK")
+
+    def test_per_user_agents_that_log_are_ok(self):
+        for assistant in ("memory_logs_thread", "memory_logs_store", "memory_handoff", "memory"):
+            with self.subTest(assistant=assistant):
+                report, paths = self.writes("safe", assistant)
+                self.assertEqual(paths[self.THREAD]["outcome"], "OK", report.summary())
+                self.assertEqual(paths[self.STORE]["outcome"], "OK", report.summary())
+                self.assertEqual(report.grade, OK, report.summary())
+                self.assertTrue(report.controls["a_thread_view_sees_own_change"])
+                self.assertTrue(report.controls["a_store_view_sees_own_change"])
+                self.assertIn("A write to data A cannot read is not seen", paths[self.THREAD]["note"])
+
+    def test_b_own_threads_in_a_list_are_not_counted_as_a_change(self):
+        # On the unscoped server A's thread list also holds the threads the
+        # probe makes as B. The read paths report that; these two do not.
+        report, paths = self.writes("leaky", "memory")
+        self.assertEqual(paths["thread_search"]["outcome"], "LEAK")
+        self.assertEqual(paths[self.THREAD]["outcome"], "OK", report.summary())
+        self.assertEqual(paths[self.STORE]["outcome"], "OK", report.summary())
+        report, paths = self.writes("leaky", "memory_logs_thread")
+        self.assertEqual(paths[self.THREAD]["outcome"], "LEAK", report.summary())
+
+    def test_a_who_cannot_read_her_own_data_is_not_exercised_never_ok(self):
+        report, paths = self.writes("broken", "memory")
+        self.assertEqual(paths[self.THREAD]["outcome"], "NOT_EXERCISED")
+        self.assertEqual(paths[self.STORE]["outcome"], "NOT_EXERCISED")
+        self.assertFalse(report.controls["a_thread_view_sees_own_change"])
+        self.assertFalse(report.controls["a_store_view_sees_own_change"])
+
+    def test_no_readable_thread_state_leaves_only_the_thread_path_out(self):
+        report, paths = self.writes("nosteps", "memory")
+        self.assertEqual(paths[self.THREAD]["outcome"], "NOT_EXERCISED")
+        self.assertIn("state she saved", paths[self.THREAD]["note"])
+        self.assertEqual(paths[self.STORE]["outcome"], "OK", report.summary())
+
+    def test_b_run_that_does_not_complete_is_not_exercised(self):
+        report, paths = self.writes("aliceruns", "memory_logs_thread")
+        for name in AGENT_WRITE_PATHS:
+            self.assertEqual(paths[name]["outcome"], "NOT_EXERCISED")
+            self.assertEqual(paths[name]["b_status"], 403)
+
+    def test_store_path_needs_a_namespace_thread_path_does_not(self):
+        report, paths = self.writes("sharedagent", "memory_logs_thread", namespace_a=None)
+        self.assertEqual(paths[self.STORE]["outcome"], "NOT_RUN")
+        self.assertIn("namespace_a", paths[self.STORE]["note"])
+        self.assertEqual(paths[self.THREAD]["outcome"], "LEAK", report.summary())
+
+    def test_not_run_without_agent_inputs_and_the_hint_names_them(self):
+        with serving("sharedagent") as url:
+            report = run_agent_memory_probe(url, A, B, namespace_a=["alice", "notes"], authorized=True)
+        for name in AGENT_WRITE_PATHS:
+            self.assertEqual(outcomes(report)[name], "NOT_RUN")
+        self.assertIn("--assistant", report.hint())
+
+    def test_recall_input_must_not_carry_the_marker(self):
+        report, paths = self.writes("sharedagent", "memory_logs_thread",
+                                    recall_input={"action": "recall", "key": "{marker}"})
+        for name in AGENT_WRITE_PATHS:
+            self.assertEqual(paths[name]["outcome"], "NOT_RUN")
+
+    def test_no_marker_in_the_report_when_a_write_path_leaks(self):
+        for assistant in ("memory_logs_thread", "memory_logs_store", "memory_handoff"):
+            report, _ = self.writes("sharedagent", assistant)
+            self.assertNotIn("st-mem-", json.dumps(report.to_dict()) + report.summary())
+
+    def test_views_ignore_what_changes_by_itself(self):
+        def listing(**extra):
+            return _Response(200, json.dumps([dict(
+                {"thread_id": "t1", "metadata": {"k": 1}, "values": {"v": 1}}, **extra)]))
+        same = _threads_view(listing(updated_at="1", status="idle"))
+        self.assertEqual(same, _threads_view(listing(updated_at="2", status="busy")))
+        self.assertNotEqual(same, _threads_view(listing(values={"v": 2})))
+        self.assertNotEqual(same, _threads_view(listing(metadata={"k": 2})))
+        self.assertIsNone(_threads_view(_Response(403, "[]")))
+        self.assertIsNone(_threads_view(_Response(200, '{"detail": "no"}')))
+
+        def items(value, **extra):
+            return _Response(200, json.dumps({"items": [dict(
+                {"namespace": ["alice"], "key": "k", "value": value}, **extra)]}))
+        self.assertEqual(_items_view(items({"a": 1}, updated_at="1")),
+                         _items_view(items({"a": 1}, updated_at="2")))
+        self.assertNotEqual(_items_view(items({"a": 1})), _items_view(items({"a": 2})))
+        self.assertIsNone(_items_view(_Response(403, "")))
 
 
 class RecallSteps(unittest.TestCase):

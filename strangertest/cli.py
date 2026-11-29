@@ -669,9 +669,12 @@ def cmd_confirm(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog="strangertest",
-        description="Tests MCP servers for cross-identity and delegated-authority (RFC 8693) authorization leaks.",
+        description=("Two-user tests for whether user B can reach user A's data: LangGraph agent "
+                     "servers, MCP servers and gateways, and LLM response caches."),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
+            "Start here (no setup): stranger-test confirm agent-memory --demo\n"
+            "All two-user tests:    stranger-test confirm --list\n\n"
             "The delegation, scope and issuer checks need a login server and a\n"
             "recording upstream; the private-cache check needs a recording upstream.\n"
             "They are run from the integration gates, not from this command line.\n"

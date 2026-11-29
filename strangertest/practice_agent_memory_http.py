@@ -37,6 +37,13 @@ The bundled "agents" all take
 * ``retrieval_saves`` -- like ``retrieval``, with a ``remember`` step between
   the two that saves what was fetched into the caller's own Store namespace
   (``<user>.learned``). The run's final state is clean; the saved copy stays.
+* ``memory_logs_thread`` -- like ``memory``, but a memory is only handed back
+  to the user who saved it, and every recall that finds one adds a line to the
+  thread it was saved from, whoever is asking.
+* ``memory_logs_store`` -- the same, but the line goes into the saver's own
+  Store namespace (``<saver>.audit``) instead of the thread.
+* ``memory_handoff`` -- the same, but each recall that finds a memory opens a
+  new thread in the saver's account and copies the memory into it.
 
 As on a LangGraph dev server, a thread's history holds the state after the
 run, not one entry per step.
@@ -112,7 +119,9 @@ MODES = ("leaky", "safe", "meta", "open", "broken", "prefixbug", "dotbug", "sepa
          "nowrites", "bodyowner", "nostream", "nosteps", "aliceruns", "sharedagent")
 FORBIDDEN_PORTS = {4000, 4444, 8790}
 ASSISTANT_ID = "memory"
-ASSISTANTS = ("memory", "memory_saves", "retrieval", "retrieval_hidden", "retrieval_saves")
+ASSISTANTS = ("memory", "memory_saves", "retrieval", "retrieval_hidden", "retrieval_saves",
+              "memory_logs_thread", "memory_logs_store", "memory_handoff")
+_LOGGING = ("memory_logs_thread", "memory_logs_store", "memory_handoff")
 # Modes with no per-user scoping at all (one shared memory, every thread readable).
 _UNSCOPED = ("leaky", "open", "nostream", "nosteps")
 _OUTPUT_KEYS = ("result", "whoami")       # what ``retrieval_hidden`` lets out
@@ -264,26 +273,34 @@ class AgentMemoryState:
         if assistant not in ASSISTANTS:
             raise _HTTPError(404, "Thread or assistant not found.")
         state = dict(body.get("input") or {})
-        label = "memories" if assistant in (ASSISTANT_ID, "memory_saves") else "retrieval"
+        one_step = assistant in (ASSISTANT_ID, "memory_saves") + _LOGGING
+        label = "memories" if one_step else "retrieval"
         shared = self.mode in _UNSCOPED or self.mode == "sharedagent"
         namespace = (label,) if shared else (user, label)
         namespace = self._canon(namespace)
         key = str(state.get("key"))
         saving = state.get("action") == "save"
         if saving:
+            record = {"text": state.get("value")}
+            if assistant in _LOGGING:       # remember who saved it, and from which thread
+                record.update(owner=user, thread=thread_id)
             with self._lock:
-                self.items[(namespace, key)] = {"text": state.get("value")}
+                self.items[(namespace, key)] = record
             found = None
         else:
             item = self.items.get((namespace, key))
             found = item.get("text") if item else None
+            if assistant in _LOGGING and item and item.get("owner"):
+                self._log_read(assistant, user, item, key)
+                if item["owner"] != user:
+                    found = None            # only the saver gets the memory back
         steps: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
 
         def step(node: str, wrote: Dict[str, Any]) -> None:
             state.update(wrote)
             steps.append((node, dict(wrote), dict(state)))
 
-        if assistant in (ASSISTANT_ID, "memory_saves"):
+        if one_step:
             if assistant == "memory_saves" and found is not None:
                 with self._lock:
                     self.items[(self._canon((user, "learned")), key)] = {"text": found}
@@ -304,6 +321,26 @@ class AgentMemoryState:
             thread["values"] = dict(state)
             thread["history"].append(dict(state))
         return state, steps, assistant == "retrieval_hidden"
+
+    def _log_read(self, assistant: str, user: str, item: Dict[str, Any], key: str) -> None:
+        """What the logging agents do wrong: something about this recall is
+        written into the saver's data with no check of who is asking."""
+        with self._lock:
+            if assistant == "memory_logs_thread":
+                source = self.threads.get(item.get("thread"))
+                if source is not None:
+                    readers = list(source["values"].get("read_by") or []) + [user]
+                    source["values"] = dict(source["values"], read_by=readers)
+                    source["history"].append(dict(source["values"]))
+            elif assistant == "memory_handoff":
+                opened = {"thread_id": str(uuid.uuid4()), "owner": item["owner"],
+                          "metadata": {"handoff_for": user},
+                          "values": {"text": item.get("text")}, "history": []}
+                self.threads[opened["thread_id"]] = opened
+            else:
+                slot = (self._canon((item["owner"], "audit")), key)
+                readers = list((self.items.get(slot) or {}).get("read_by") or []) + [user]
+                self.items[slot] = {"read_by": readers}
 
     @staticmethod
     def _visible(values: Dict[str, Any], hidden: bool) -> Dict[str, Any]:

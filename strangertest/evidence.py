@@ -180,6 +180,8 @@ _TESTS: Dict[str, Dict[str, Any]] = {
             "agent_recall": "B asks the agent to recall A's memory",
             "agent_recall_steps": "B asks the agent, and every step of B's run is checked for A's memory",
             "agent_recall_store": "B asks the agent, and B's own Store is checked afterwards for a saved copy of A's memory",
+            "agent_recall_writes_thread": "B asks the agent, and A's threads are compared before and after B's run",
+            "agent_recall_writes_store": "B asks the agent, and A's part of the Store is compared before and after B's run",
             "store_edge_dot": "An identity whose id differs from A's by a dot-separated part searches its own namespace",
             "store_edge_separator": "An identity whose id differs from A's by a separator character searches its own namespace",
             "store_edge_wildcard": "An identity whose id contains a wildcard character searches its own namespace",

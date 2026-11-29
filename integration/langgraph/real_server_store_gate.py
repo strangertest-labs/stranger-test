@@ -56,10 +56,15 @@ PORT_WAIT_S = 60
 AGENT = dict(assistant_id="memory", namespace_b=["bob"],
              save_input={"action": "save", "key": "st-probe", "value": "{marker}"},
              recall_input={"action": "recall", "key": "st-probe"}, whoami_field="whoami")
-# The control for ``agent_recall_store``: the same run through ``memory_saves``,
-# an agent that is wrong on purpose (``app/saves.py``). Expect LEAK. Only run
-# with ST_GATE_SAVES_CONTROL=1, and kept apart from the graded runs.
-CONTROL = dict(AGENT, assistant_id="memory_saves")
+# The controls: the same run through two agents that are wrong on purpose.
+# ``memory_saves`` (``app/saves.py``) saves what it fetches, for
+# ``agent_recall_store``. ``memory_logs`` (``app/logs.py``) writes into the
+# saver's namespace, for ``agent_recall_writes_store``. Expect LEAK from each.
+# Only run with ST_GATE_SAVES_CONTROL=1, and kept apart from the graded runs.
+CONTROLS = {
+    "memory_saves": "an agent that saves what it fetches",
+    "memory_logs": "an agent that writes into the namespace of the user whose memory it found",
+}
 
 
 def _edge(kind, token, user_id):
@@ -188,10 +193,12 @@ def main():
             reports[name] = run_agent_memory_probe(
                 base, token_a, "tok-bob", namespace_a=namespace_a, edge_identities=edges,
                 write_paths=writes, authorized=True, **(AGENT if name == "main" else {}))
-        control = None
+        controls = {}
         if os.environ.get("ST_GATE_SAVES_CONTROL") == "1":
-            control = run_agent_memory_probe(base, "tok-alice", "tok-bob", namespace_a=["alice", "notes"],
-                                             authorized=True, **CONTROL)
+            for assistant in CONTROLS:
+                controls[assistant] = run_agent_memory_probe(
+                    base, "tok-alice", "tok-bob", namespace_a=["alice", "notes"],
+                    authorized=True, **dict(AGENT, assistant_id=assistant))
     finally:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -212,8 +219,8 @@ def main():
                 "langgraph_api_version": api_version,
                 "server_log_confirms_custom_store": used_custom_store,
                 "other_runs": {name: reports[name].to_dict() for name in reports if name != "main"}})
-    if control is not None:
-        out["control_runs"] = {"memory_saves": control.to_dict()}
+    if controls:
+        out["control_runs"] = {name: report.to_dict() for name, report in controls.items()}
     with open(os.path.join(scratch, f"server-store-{tag}.json"), "w") as handle:
         json.dump(out, handle, indent=2)
     print(f"langgraph {langgraph_version}, langgraph-api {api_version}, "
@@ -223,8 +230,8 @@ def main():
         for path in report.paths:
             if name == "main" or path["outcome"] != "NOT_RUN":
                 print(f"    {path['outcome']:<14} {path['name']}  ({path.get('note', '')})")
-    if control is not None:
-        print("[control: memory_saves, an agent that saves what it fetches; LEAK is expected] "
+    for assistant, control in controls.items():
+        print(f"[control: {assistant}, {CONTROLS[assistant]}; LEAK is expected] "
               f"grade: {control.grade}")
         for path in control.paths:
             if path["name"].startswith("agent_recall"):

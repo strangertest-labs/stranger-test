@@ -53,7 +53,8 @@ alone:
 
 These are reported `NOT_RUN`, because they need more input from you (section 4):
 `thread_state`, `thread_history`, `agent_recall`, `agent_recall_steps`,
-`agent_recall_store`, `store_search_own_prefix`, the
+`agent_recall_store`, `agent_recall_writes_thread`, `agent_recall_writes_store`,
+`store_search_own_prefix`, the
 awkward-id cases (`store_edge_...`) and the four write paths. The last line of
 the output names the flags that would turn them on.
 
@@ -163,6 +164,22 @@ own code chooses the namespace, so make sure it includes the user there too.
   already see before the run is not counted here; the Store paths report that.
   As the control, B then saves an item of its own and must find it with the
   same search. If B cannot, the path is `NOT_EXERCISED`, not `OK`.
+
+  `agent_recall_writes_thread` and `agent_recall_writes_store` ask the
+  opposite question: did B's run change anything of A's? A tool in B's run can
+  add to a thread it found an id for, open a new thread in another user's
+  account, or write into the namespace of the user whose data it fetched. B
+  may never see the result, so the test looks as A. Just before and just after
+  each run B makes, it reads A's thread list (and the saved state of the
+  threads A used in this test) and searches A's part of the Store. It reports
+  `LEAK` if a thread or an item is new, changed or gone. The Store path also
+  needs `--namespace-a`; it watches everything under the first label of that
+  namespace when A may search it, and the namespace itself otherwise. As the
+  control, A then creates a thread and saves an item of her own and must see
+  both the same way. If she cannot, the path is `NOT_EXERCISED`, not `OK`.
+  If your app changes A's data on purpose when B runs (a notification, a
+  shared audit log kept in A's account), this path reports it too: read the
+  note and decide.
 - `--whoami-field` names a field in your agent's run output that carries the
   caller's identity, if your app has one. The test uses it to make sure the two
   tokens really are two different users.
@@ -358,6 +375,12 @@ Add `--json` for the full report. Tokens and markers appear only as short
   namespace, or a search with no namespace if the server allows one. A copy
   saved under another namespace, in another database or in a thread is not
   seen. Each search reads at most 100 items.
+- `agent_recall_writes_thread` and `agent_recall_writes_store` see only what A
+  can read: the first 100 threads in her list, the saved state of the threads
+  she used in this test, and the first 100 items under her namespace. A write
+  into a thread or a namespace that belongs to neither user is not seen, and
+  neither is a write that lands after the run has ended. They do not plant
+  A's thread id in B's input or in a document B's retriever returns.
 - Only test servers you run or are authorized to test. Anything that is not on
   localhost is refused unless you pass `--allow-nonloopback`.
 - The awkward-id cases only cover the Store, and only the id shapes you supply
