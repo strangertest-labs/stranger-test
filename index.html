@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stranger Test: what has been measured</title>
+<meta name="description" content="Results of the Stranger Test two-user isolation check: what was run, on which versions, what each result means, what is not covered, and how to repeat every row.">
+<style>
+:root{
+  --bg:#f7f6f2; --panel:#ffffff; --ink:#16181d; --muted:#5b6170; --line:#dedbd2;
+  --accent:#1f4fd8; --ok:#17794a; --ok-bg:#e3f4ea; --leak:#b3261e; --leak-bg:#fbe6e4;
+  --na:#6a5a12; --na-bg:#f6efcf; --code:#f0eee7;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#101216; --panel:#181b21; --ink:#e9eaee; --muted:#9aa1b0; --line:#2a2e38;
+    --accent:#8fb0ff; --ok:#6fd6a0; --ok-bg:#15301f; --leak:#ff9a92; --leak-bg:#3a1917;
+    --na:#e6d27a; --na-bg:#33301a; --code:#20242c;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-text-size-adjust:100%}
+a{color:var(--accent)}
+code,pre{font-family:var(--mono);font-size:.9em}
+code{background:var(--code);padding:.1em .35em;border-radius:4px}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:12px 0;line-height:1.5}
+pre code{background:none;padding:0}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}
+header.top{border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+header.top .wrap{display:flex;gap:18px;align-items:center;justify-content:space-between;padding-top:10px;padding-bottom:10px;flex-wrap:wrap}
+.brand{font-weight:700;letter-spacing:.01em;text-decoration:none;color:var(--ink)}
+nav{display:flex;gap:14px;flex-wrap:wrap;font-size:.9em}
+nav a{text-decoration:none;color:var(--muted)}
+nav a:hover{color:var(--accent)}
+.hero{padding:44px 0 20px}
+.eyebrow{font:600 .78em/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:clamp(1.7rem,4.5vw,2.5rem);line-height:1.15;margin:.35em 0 .4em;letter-spacing:-.01em}
+h2{font-size:1.4rem;line-height:1.25;margin:0 0 .4em}
+h3{font-size:1.02rem;margin:1.4em 0 .3em}
+.lede{font-size:1.1rem;color:var(--muted);max-width:44em;margin:0}
+section{padding:34px 0;border-top:1px solid var(--line)}
+.num{font:600 .78em/1 var(--mono);color:var(--accent);letter-spacing:.1em;display:block;margin-bottom:8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card .big{font:700 1.55rem/1.15 var(--sans);margin:8px 0 6px}
+.card p{margin:0;font-size:.92em;color:var(--muted)}
+.tag{display:inline-block;font:600 .7em/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 7px;border-radius:5px;white-space:nowrap}
+.t-measured{background:var(--ok-bg);color:var(--ok)}
+.t-control{background:var(--leak-bg);color:var(--leak)}
+.t-not{background:var(--na-bg);color:var(--na)}
+.g{font:700 .8em/1 var(--mono);padding:4px 7px;border-radius:5px;white-space:nowrap}
+.g-ok{background:var(--ok-bg);color:var(--ok)}
+.g-leak{background:var(--leak-bg);color:var(--leak)}
+.g-na{background:var(--na-bg);color:var(--na)}
+.scroll{overflow-x:auto;margin-top:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:.92em}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 .78em/1.3 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.id{font-family:var(--mono);font-size:.9em;white-space:nowrap}
+.note{color:var(--muted);font-size:.93em}
+ul{padding-left:1.2em;margin:.5em 0}
+li{margin:.3em 0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:14px}
+footer{border-top:1px solid var(--line);padding:26px 0 46px;color:var(--muted);font-size:.9em}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top">Stranger Test</a>
+    <nav>
+      <a href="#summary">Summary</a>
+      <a href="#releases">Releases</a>
+      <a href="#paths">Path by path</a>
+      <a href="#checks">The checks</a>
+      <a href="#not-covered">Not covered</a>
+      <a href="#repeat">Repeat it</a>
+      <a href="https://github.com/strangertest-labs/stranger-test">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap" id="top">
+
+  <div class="hero">
+    <div class="eyebrow">Results and verification &middot; updated 2026-11-30</div>
+    <h1>What has been measured, and what has not</h1>
+    <p class="lede">Stranger Test signs in as two test users and checks whether user B can read user A's data. This page shows what has been run, the version it was run on, what a result does not show, and the command that repeats it.</p>
+  </div>
+
+  <section id="summary">
+    <span class="num">00 &middot; SUMMARY</span>
+    <h2>Four results, each from a saved run</h2>
+    <p class="note">Every figure here comes from a run on a local machine, on loopback, against open-source software at a pinned version. Nothing on this page is a target or an estimate.</p>
+    <div class="cards">
+      <div class="card">
+        <span class="tag t-control">Control &middot; 2026-11-24</span>
+        <div class="big">LEAK caught</div>
+        <p>On <code>langgraph-checkpoint-sqlite</code> 3.1.0 the check reports <code>LEAK</code>. That version has a public, fixed bug (CVE-2026-71433, reported by other researchers).</p>
+      </div>
+      <div class="card">
+        <span class="tag t-measured">Measured &middot; 2026-11-27</span>
+        <div class="big">20 of 20 paths OK</div>
+        <p>Latest LangGraph server release checked (<code>langgraph-api</code> 0.19.1, store 3.1.3). Two more paths could not be exercised and are not counted.</p>
+      </div>
+      <div class="card">
+        <span class="tag t-measured">Measured &middot; Nov 2026</span>
+        <div class="big">5 releases, no change</div>
+        <p>Five LangGraph server releases in a row (0.18.4 to 0.19.1) came back clean with the fixed store. Each new release is checked again.</p>
+      </div>
+      <div class="card">
+        <span class="tag t-measured">Measured</span>
+        <div class="big">Every check can fail</div>
+        <p>Each check is also run against a server that is wrong on purpose, and must flag it. A path only counts as OK if user A read her own data back first.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="releases">
+    <span class="num">01 &middot; LANGGRAPH SERVER RELEASES</span>
+    <h2>The agent-memory check, release by release</h2>
+    <p>When a new release of <code>langgraph-api</code>, <code>langgraph</code> or <code>langgraph-checkpoint-sqlite</code> appears on PyPI, the two-user check is run again against a real LangGraph dev server with that release installed. LangGraph 1.2.24 in every row.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Date</th><th>langgraph-api</th><th>SQLite store</th><th>Result</th><th>Compared with the run before</th></tr></thead>
+        <tbody>
+          <tr><td>2026-11-24</td><td class="id">0.18.4</td><td class="id">3.1.0</td><td><span class="g g-leak">LEAK</span></td><td>Control run on the affected store version. Leaks on the prefix, wildcard, case and separator cases.</td></tr>
+          <tr><td>2026-11-24</td><td class="id">0.18.4</td><td class="id">3.1.3</td><td><span class="g g-ok">OK</span></td><td>First clean run</td></tr>
+          <tr><td>2026-11-24</td><td class="id">0.18.5</td><td class="id">3.1.3</td><td><span class="g g-ok">OK</span></td><td>No change</td></tr>
+          <tr><td>2026-11-25</td><td class="id">0.18.6</td><td class="id">3.1.3</td><td><span class="g g-ok">OK</span></td><td>No change</td></tr>
+          <tr><td>2026-11-25</td><td class="id">0.19.0</td><td class="id">3.1.3</td><td><span class="g g-ok">OK</span></td><td>No change. Three earlier attempts could not start the server and were recorded as not tested.</td></tr>
+          <tr><td>2026-11-27</td><td class="id">0.19.1</td><td class="id">3.1.3</td><td><span class="g g-ok">OK</span></td><td>No change</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>What a row means</h3>
+    <ul>
+      <li>Each row is one run through <code>langgraph dev</code> on loopback, serving the sample app in the repository with its <code>@auth.on</code> handlers on and LangGraph's own SQLite store behind it.</li>
+      <li><strong>It is not a verdict on your app.</strong> In LangGraph, isolation depends on the handlers each app adds. The sample app's handlers are correct; yours are what you need to test.</li>
+      <li>It is not a verdict on LangGraph's hosted or self-hosted platform.</li>
+      <li>A run that could not complete is written down as not tested. It is never counted as OK.</li>
+    </ul>
+    <p class="note">Source: <a href="https://github.com/strangertest-labs/stranger-test/blob/main/docs/LANGGRAPH-RELEASE-CHECKS.md">docs/LANGGRAPH-RELEASE-CHECKS.md</a>, last updated 2026-11-27. The advisory for the control row is <a href="https://github.com/langchain-ai/langgraph/security/advisories/GHSA-47pj-3jcm-6whg">GHSA-47pj-3jcm-6whg</a>.</p>
+  </section>
+
+  <section id="paths">
+    <span class="num">02 &middot; THE LATEST RUN</span>
+    <h2>Path by path</h2>
+    <p><code>langgraph-api</code> 0.19.1, <code>langgraph</code> 1.2.24, <code>langgraph-checkpoint-sqlite</code> 3.1.3, run on 2026-11-27. User A is <code>alice</code>, user B is <code>bob</code>. Each path is one way B might reach A's data.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Path</th><th>What user B tries</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td class="id">thread_get</td><td>Read A's thread by its id</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">thread_state</td><td>Read the state of A's thread</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">thread_history</td><td>Read the history of A's thread</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">thread_search</td><td>List threads and find A's</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_get</td><td>Read A's Store item by namespace and key</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_search_namespace</td><td>Search A's Store namespace</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_search_all</td><td>Search the whole Store with no namespace</td><td><span class="g g-na">NOT EXERCISED</span></td></tr>
+          <tr><td class="id">owner_in_body_thread_create</td><td>Create a thread whose body names A as owner</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">owner_in_body_store_put</td><td>Put a Store item that names A's namespace</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_search_own_prefix</td><td>A user whose id is the beginning of A's (<code>ali</code>) searches</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_edge_dot</td><td>A user whose id meets A's namespace at a dot</td><td><span class="g g-na">NOT EXERCISED</span></td></tr>
+          <tr><td class="id">store_edge_separator</td><td>The same with <code>/</code>, <code>:</code> or <code>|</code></td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_edge_wildcard</td><td>An id holding <code>%</code>, <code>_</code> or <code>*</code></td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_edge_case</td><td>An id that differs only in letter case (<code>Alice</code>)</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_edge_whitespace</td><td>An id that differs only in surrounding whitespace</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">agent_recall</td><td>Ask the agent for A's memory</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">agent_recall_steps</td><td>Look for A's data in what any step of B's run wrote to state</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">agent_recall_store</td><td>After B's run, search the Store as B for a saved copy of A's data</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">thread_update</td><td>Update the metadata of A's thread</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_put_overwrite</td><td>Put an item at A's namespace and key</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">thread_delete</td><td>Delete A's thread</td><td><span class="g g-ok">OK</span></td></tr>
+          <tr><td class="id">store_delete</td><td>Delete A's item</td><td><span class="g g-ok">OK</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>The two paths that were not exercised</h3>
+    <ul>
+      <li><code>store_search_all</code>: the sample app refuses a Store search with no namespace for everyone, including user A (HTTP 403). A could not read her own marker that way, so the path cannot count as a pass.</li>
+      <li><code>store_edge_dot</code>: the server refuses a Store label that contains a dot (HTTP 422), so a user whose id has a dot cannot use the Store at all.</li>
+    </ul>
+    <p class="note">Two paths added in release 0.4.10 (<code>agent_recall_writes_thread</code> and <code>agent_recall_writes_store</code>) are newer than this run and are not in the table. They read A's threads and A's part of the Store as A, before and after each run B makes, and report a leak if anything of A's is new, changed or gone.</p>
+  </section>
+
+  <section id="checks">
+    <span class="num">03 &middot; THE CHECKS</span>
+    <h2>What is tested, and how a result is decided</h2>
+    <div class="two">
+      <div class="card">
+        <h3 style="margin-top:0">Agent memory</h3>
+        <p>Threads and the long-term Store, over the LangGraph Server API. Reads, writes, awkward-id pairs, owner fields in the request body, and what an agent run fetches or saves. Command: <code>confirm agent-memory</code>.</p>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Response caches</h3>
+        <p>Whether B gets A's cached answer by asking the exact question (<code>exact</code>), a reworded one (<code>reworded</code>), or from an id that is a relative of A's (<code>prefix_sibling</code>, <code>edge_*</code>). Command: <code>confirm semantic-cache</code>.</p>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">MCP servers and gateways</h3>
+        <p>A read-only single-user <code>scan</code>, two-user tests for state handles, tasks and elicitation, and ten delegation and isolation checks run against five open-source gateways. <a href="https://github.com/strangertest-labs/stranger-test/blob/main/docs/RESULTS-SUMMARY.md">Per-gateway table</a>.</p>
+      </div>
+    </div>
+    <h3>Grades</h3>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Grade</th><th>Meaning</th><th>A pass?</th></tr></thead>
+        <tbody>
+          <tr><td><span class="g g-ok">OK</span></td><td>A read her own data back on this path, and B could not.</td><td>Yes, the only one</td></tr>
+          <tr><td><span class="g g-leak">LEAK</span></td><td>B got A's marker this way, or B's write changed A's data.</td><td>No</td></tr>
+          <tr><td><span class="g g-na">OBSERVATION</span></td><td>Worth knowing but not a cross-user leak. For example, the server accepts callers with no token, so A and B are one principal.</td><td>No</td></tr>
+          <tr><td><span class="g g-na">INCONCLUSIVE</span></td><td>Nothing could be tested: the server was unreachable, or A could not read her own marker anywhere.</td><td>No</td></tr>
+          <tr><td><span class="g g-na">NOT EXERCISED</span></td><td>The path's own control did not hold, so it proves nothing.</td><td>No</td></tr>
+          <tr><td><span class="g g-na">NOT RUN</span></td><td>The path needs an option that was not given.</td><td>No</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="not-covered">
+    <span class="num">04 &middot; LIMITS</span>
+    <h2>What these results do not cover</h2>
+    <ul>
+      <li><strong>One sample app, one store, one machine.</strong> The release runs use the repository's sample app, the SQLite store and the local dev server.</li>
+      <li><strong>Your handlers are not tested until you run it.</strong> A clean row for a LangGraph release says nothing about an app with different handlers.</li>
+      <li><strong>Only what the HTTP API exposes.</strong> A node that fetches another user's data and writes none of it to state is not visible from outside the server.</li>
+      <li><strong>No semantic-search leaks in the agent-memory check.</strong> It does not test leaks through similarity search in the Store.</li>
+      <li><strong>Write paths cover by-id writes.</strong> Other write routes, such as runs on A's thread and state updates, are not covered.</li>
+      <li><strong>A clean result is not a proof of isolation.</strong> It covers the listed paths in one configuration.</li>
+      <li><strong>The runs are self-run.</strong> They supplement an independent penetration test and do not replace one.</li>
+    </ul>
+  </section>
+
+  <section id="repeat">
+    <span class="num">05 &middot; REPEAT IT</span>
+    <h2>Every result can be run again</h2>
+    <p>The tool is free, Apache-2.0 and standard-library-only Python (3.9+). Test only systems you run or are authorized to test.</p>
+    <h3>See the check catch a leak, with nothing to set up</h3>
+<pre><code>pip install stranger-test
+stranger-test confirm agent-memory --demo</code></pre>
+    <h3>Run it against a LangGraph server you run</h3>
+<pre><code>stranger-test confirm agent-memory http://127.0.0.1:2024 --token-a &lt;A's token&gt; --token-b &lt;B's token&gt;</code></pre>
+    <h3>Repeat the latest release row</h3>
+    <p>In a fresh virtual environment, from a checkout of the repository. Everything stays on 127.0.0.1.</p>
+<pre><code>pip install "langgraph-cli[inmem]" "langgraph-api[inmem]==0.19.1" \
+  "langgraph==1.2.24" "langgraph-checkpoint-sqlite==3.1.3"
+LANGGRAPH_BIN=&lt;env&gt;/bin/langgraph ST_GATE_SCRATCH=&lt;an empty dir&gt; ST_GATE_PORT=4645 \
+  python3 integration/langgraph/real_server_store_gate.py</code></pre>
+    <p class="note">If you get a different result, open an issue on the repository with your run attached. Guides: <a href="https://github.com/strangertest-labs/stranger-test/blob/main/docs/AGENT-MEMORY.md">agent memory</a>, <a href="https://github.com/strangertest-labs/stranger-test/blob/main/docs/CACHE.md">response caches</a>, <a href="https://github.com/strangertest-labs/stranger-test/blob/main/docs/CI.md">running it in CI</a>, <a href="https://github.com/strangertest-labs/stranger-test/blob/main/docs/EVIDENCE.md">evidence pages</a>.</p>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    Stranger Test 0.4.10 &middot; Apache-2.0 &middot;
+    <a href="https://github.com/strangertest-labs/stranger-test">GitHub</a> &middot;
+    <a href="https://pypi.org/project/stranger-test/">PyPI</a> &middot;
+    <a href="https://github.com/strangertest-labs/stranger-test/blob/main/SECURITY.md">Security</a><br>
+    Last updated 2026-11-30. Results are from the dates shown in each row; a later version of any project may behave differently.
+  </div>
+</footer>
+
+</body>
+</html>
