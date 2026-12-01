@@ -50,6 +50,10 @@ has a short snippet that adds two test users for local testing:
 Free, Apache-2.0, standard-library-only Python (3.9+). Test only systems you
 run or are authorized to test.
 
+**Results so far:** what has been run, on which versions, what a result does
+not show, and how to repeat each one:
+[strangertest-labs.github.io/stranger-test](https://strangertest-labs.github.io/stranger-test/).
+
 ## How it decides
 
 An AI application keeps many users' data behind one endpoint: in an agent's
