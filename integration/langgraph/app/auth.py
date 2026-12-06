@@ -9,6 +9,16 @@ touch namespaces that start with its own id.
 
 ST_SPIKE_MODE=leaky : authenticates callers but adds NO resource authorization
                       (the framework default when no @auth.on handler exists).
+ST_SPIKE_MODE=partial : owner filter on threads only (``@auth.on.threads``); every
+                      other resource, the Store included, has no handler. Used by
+                      ``startup_warning_gate.py`` as the setup the server warns about.
+ST_SPIKE_MODE=actions : a permissive handler meant for thread creation only
+                      (``@auth.on.threads(actions=["create"])``) plus the same owner
+                      filter and Store rule as ``safe`` for everything else. Correct
+                      on langgraph-sdk 0.4.4 and later. On 0.1.45 to 0.4.3 the
+                      ``actions=`` argument was ignored (CVE-2026-104873), so the
+                      permissive handler also answered thread reads and searches.
+                      Used by ``cve_2026_104873_actions.py``.
 ST_SPIKE_MODE=safe  : owner filter on threads/runs, and Store access limited to
                       namespaces that start with the caller's own identity.
 """
@@ -43,7 +53,26 @@ async def authenticate(authorization: str | None) -> Auth.types.MinimalUserDict:
     return {"identity": user}
 
 
-if MODE == "safe":
+if MODE == "partial":
+
+    @auth.on.threads
+    async def threads_owner_only(ctx: Auth.types.AuthContext, value: dict):
+        owner = {"owner": ctx.user.identity}
+        value.setdefault("metadata", {}).update(owner)
+        return owner
+
+
+if MODE == "actions":
+
+    @auth.on.threads(actions=["create"])
+    async def anyone_may_create_a_thread(ctx: Auth.types.AuthContext, value: dict):
+        # Stamps the owner and lets the create through. It returns no filter,
+        # which is fine for a create and wrong for a read or a search.
+        value.setdefault("metadata", {})["owner"] = ctx.user.identity
+        return True
+
+
+if MODE in ("safe", "actions"):
 
     @auth.on
     async def owner_only(ctx: Auth.types.AuthContext, value: dict):

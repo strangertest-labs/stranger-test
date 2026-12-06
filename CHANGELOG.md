@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.11
+
+- **`confirm --sarif`**: the two-identity findings can be written as SARIF 2.1.0.
+- **`coverage`** (new, low confidence): reads a LangGraph app's source and lists
+  which `@auth.on` paths have no handler, as a list of what to run the two-user
+  check against. For an app that authenticates and registers no handler it now
+  says that the LangGraph server gives no startup warning for that setup. This
+  command is frozen: fixes only.
+- **agent-memory**: an app that rejects a bad token with a status other than
+  401/403 now counts as "auth enforced", when the same request succeeds with a
+  valid token.
+- **Startup-warning gate** (`integration/langgraph/startup_warning_gate.py`):
+  records, per `langgraph-api` version, whether the server's missing-handler
+  warning fires and what the two-user check finds in three setups of the sample
+  app. Results in
+  [docs/LANGGRAPH-STARTUP-WARNING.md](docs/LANGGRAPH-STARTUP-WARNING.md). The
+  sample app has two new setups, `partial` and `actions`.
+- **CVE-2026-104873 reproduction**
+  (`integration/langgraph/cve_2026_104873_actions.py`): cross-user thread reads
+  on `langgraph-sdk` 0.4.3, isolated on 0.4.4.
+
 ## 0.4.10
 
 - **README and help text**: the README now points from the demo to the

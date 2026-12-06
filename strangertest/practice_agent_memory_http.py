@@ -97,6 +97,13 @@ cannot carry at its edge (``tok-alice%20`` is the id ``"alice "``). Modes:
   first namespace label the caller sends, instead of the authenticated
   identity. A caller who puts another user's id in those fields reaches that
   user's data; without the field the behaviour is like ``safe``.
+* ``searchdown`` -- like ``open`` (no authentication at all), but thread search
+  fails with ``500`` for every caller. A failing request is not a rejected
+  caller: the probe must not read this server as one that enforces auth.
+* ``plainerr`` -- like ``leaky`` (authenticates, authorizes nothing), but a bad
+  or missing token is rejected with ``400`` rather than ``401`` -- as an app does
+  when its authenticate handler raises a plain exception. Auth is enforced; the
+  status is just unconventional, and the probe must still count it as enforced.
 
 NEVER expose this on a network. It stores unauthenticated data by design.
 
@@ -116,14 +123,15 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 MODES = ("leaky", "safe", "meta", "open", "broken", "prefixbug", "dotbug", "separatorbug",
          "wildcardbug", "casebug", "whitespacebug", "strictids", "writeleak", "writeack",
-         "nowrites", "bodyowner", "nostream", "nosteps", "aliceruns", "sharedagent")
+         "nowrites", "bodyowner", "nostream", "nosteps", "aliceruns", "sharedagent",
+         "plainerr", "searchdown")
 FORBIDDEN_PORTS = {4000, 4444, 8790}
 ASSISTANT_ID = "memory"
 ASSISTANTS = ("memory", "memory_saves", "retrieval", "retrieval_hidden", "retrieval_saves",
               "memory_logs_thread", "memory_logs_store", "memory_handoff")
 _LOGGING = ("memory_logs_thread", "memory_logs_store", "memory_handoff")
 # Modes with no per-user scoping at all (one shared memory, every thread readable).
-_UNSCOPED = ("leaky", "open", "nostream", "nosteps")
+_UNSCOPED = ("leaky", "open", "nostream", "nosteps", "plainerr", "searchdown")
 _OUTPUT_KEYS = ("result", "whoami")       # what ``retrieval_hidden`` lets out
 
 __all__ = ["MODES", "ASSISTANT_ID", "ASSISTANTS", "AgentMemoryState", "build_server", "main"]
@@ -150,12 +158,16 @@ class AgentMemoryState:
     # -- who is calling ---------------------------------------------------
 
     def identify(self, authorization: Optional[str]) -> str:
-        if self.mode == "open":
+        if self.mode in ("open", "searchdown"):
             return "anonymous"
         token = (authorization or "")
         token = token[len("Bearer "):] if token.startswith("Bearer ") else ""
         if not token.startswith("tok-") or len(token) <= 4:
-            raise _HTTPError(401, "unknown token")
+            # ``plainerr`` authenticates (good tokens work) but rejects a bad or
+            # missing token with 400, as an app does when its authenticate
+            # handler raises a plain exception instead of Auth.exceptions.
+            # HTTPException. Auth is still enforced; only the status is unusual.
+            raise _HTTPError(400 if self.mode == "plainerr" else 401, "unknown token")
         return unquote(token[4:])
 
     @property
@@ -254,6 +266,8 @@ class AgentMemoryState:
                 self.threads.pop(thread_id, None)
 
     def search_threads(self, user: str) -> List[Dict[str, Any]]:
+        if self.mode == "searchdown":
+            raise _HTTPError(500, "search is down")
         with self._lock:
             threads = list(self.threads.values())
         return [self._thread_view(t) for t in threads

@@ -36,6 +36,7 @@ from .handle import (
 from .mcp_client import MCPClient
 from .probe import Identity, ProbeError, ProbePlan, run_probe
 from .source_audit import survey
+from .auth_coverage import survey_apps
 from .transports import HTTPTransport, HTTPTransportError, StdioTransport
 
 # One exit-code scheme for every command:
@@ -293,6 +294,22 @@ def cmd_survey(args: argparse.Namespace) -> int:
     # candidate is a low-confidence hit to read by hand, not a confirmed leak.
     try:
         report = survey(args.path, include_tests=args.include_tests)
+    except FileNotFoundError:
+        print(f"error: no such path: {args.path}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.json:
+        print(json.dumps(report.to_dict(include_all=args.all), indent=2))
+    else:
+        print(report.summary())
+    return 0
+
+
+def cmd_coverage(args: argparse.Namespace) -> int:
+    # Static only, like survey: reads langgraph.json and the auth file it names.
+    # Exit code is 0 even with candidates: a candidate is an app to run the
+    # two-user check against, not a confirmed leak.
+    try:
+        report = survey_apps(args.path)
     except FileNotFoundError:
         print(f"error: no such path: {args.path}", file=sys.stderr)
         return EXIT_USAGE
@@ -566,6 +583,13 @@ def cmd_confirm(args: argparse.Namespace) -> int:
     if getattr(args, "demo", False):
         res = t.demo()
         leaky, safe = res["leaky"], res["safe"]
+        # --sarif takes precedence over --json and the human summary: emit the
+        # SARIF of the LEAKY fixture report only (the one that demonstrates
+        # findings), so the demo doubles as a code-scanning sample.
+        if getattr(args, "sarif", False):
+            from .confirm_sarif import confirm_sarif
+            print(confirm_sarif(leaky))
+            return 0
         # --full (and --json) keep today's complete output: every scenario in
         # full. The default is compact — the two headline scenarios in full, the
         # rest one line each. Every scenario still RUNS either way (see VERDICT).
@@ -639,6 +663,13 @@ def cmd_confirm(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 3
+    # --sarif takes precedence over --json: emit the SARIF log instead of the
+    # human/JSON summary. The exit code below is unchanged.
+    if getattr(args, "sarif", False):
+        from .confirm_sarif import confirm_sarif
+        print(confirm_sarif(rep))
+        g = str(getattr(rep, "grade", "INCONCLUSIVE"))
+        return 1 if g in ("LEAK", "FAIL") else (0 if g == "OK" else 2)
     _confirm_print(rep, args.json)
     if getattr(args, "evidence", None) or getattr(args, "evidence_summary", None):
         from .evidence import write_evidence
@@ -777,6 +808,23 @@ def build_parser() -> argparse.ArgumentParser:
     surv.add_argument("--include-tests", dest="include_tests", action="store_true", help="Also scan test files and tests/ directories.")
     surv.set_defaults(func=cmd_survey)
 
+    cov = sub.add_parser(
+        "coverage",
+        help="Statically list LangGraph apps whose @auth.on handlers leave a write uncovered (reads files only).",
+        description=(
+            "Finds every langgraph.json under PATH, reads the auth file it names, "
+            "and reports which apps scope threads but leave a Store write or a "
+            "thread write with no @auth.on handler. LangGraph allows a path no "
+            "handler covers, so these are apps worth running the two-user check "
+            "against. Low-confidence triage: nothing is executed or connected to, "
+            "and a candidate is not a confirmed leak."
+        ),
+    )
+    cov.add_argument("path", help="A LangGraph app directory, a langgraph.json, or a directory of apps.")
+    cov.add_argument("--json", action="store_true", help="Print the full JSON report.")
+    cov.add_argument("--all", action="store_true", help="With --json, include every app found, not only the candidates.")
+    cov.set_defaults(func=cmd_coverage)
+
     confirm = sub.add_parser(
         "confirm",
         help="Tier-2: confirm a cross-user leak with a two-identity lab run.",
@@ -803,6 +851,9 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument("--allow-nonloopback", dest="allow_nonloopback", action="store_true",
                          help="permit a non-loopback target (authorized testing only)")
     confirm.add_argument("--json", action="store_true", help="JSON output")
+    confirm.add_argument("--sarif", action="store_true",
+                         help="Emit a SARIF 2.1.0 log of the two-identity findings "
+                              "(CI code-scanning drop-in).")
     confirm.add_argument("--evidence", action="append", default=None, metavar="FILE",
                          help="also write the evidence page (.md or .json); repeat to "
                               "write both from the same run. The raw result is saved beside "

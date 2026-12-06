@@ -12,7 +12,10 @@ application misconfiguration, not a framework defect.
 Steps:
 
 1. **Auth posture.** Call with no token and with a made-up token. If either is
-   accepted, every caller is one principal: OBSERVATION, never LEAK.
+   accepted (2xx), every caller is one principal: OBSERVATION, never LEAK. A
+   401/403 counts as auth being enforced. So does any other 4xx/5xx (an app
+   that raises a plain exception in its authenticate handler), but only when
+   the same request succeeds with a valid token.
 2. **A plants** a unique marker in a thread's metadata, in the Store, and (when
    the operator supplies ``save_input``) through the agent itself.
 3. **Positive control per path.** A reads the marker back through each path. A
@@ -548,8 +551,28 @@ def run_agent_memory_probe(
     controls["made_up_token_status"] = made_up.status
     if anonymous.status == 0 and made_up.status == 0:
         return report(INCONCLUSIVE, f"the server could not be reached ({anonymous.error}).")
-    auth_enforced = anonymous.status in (401, 403) and made_up.status in (401, 403)
+    # Auth is "enforced" when BOTH a no-token and a made-up-token request are
+    # refused. A 401 or 403 is a refusal on its face. Some apps raise a plain
+    # exception from @auth.authenticate (ValueError, a custom AuthError), which
+    # LangGraph turns into 400/500; reading only 401/403 as refusal made the
+    # tool treat those apps as having no auth and suppressed leak detection.
+    # Any other 4xx/5xx therefore counts too, but only when the SAME request
+    # succeeds with A's valid token: a search that fails for everyone is a
+    # broken endpoint, not authentication.
+    def _refused(status: int) -> bool:
+        return status in (401, 403)
+
+    def _failed(status: int) -> bool:
+        return 400 <= status < 600
+    standard = _refused(anonymous.status) and _refused(made_up.status)
+    nonstandard = False
+    if not standard and _failed(anonymous.status) and _failed(made_up.status):
+        with_token = a.call("POST", "/threads/search", {"limit": 1})
+        controls["valid_token_search_status"] = with_token.status
+        nonstandard = 200 <= with_token.status < 300
+    auth_enforced = standard or nonstandard
     controls["auth_enforced"] = auth_enforced
+    controls["auth_reject_nonstandard"] = nonstandard
 
     # -- 2. A plants --------------------------------------------------------
     created = a.call("POST", "/threads", {"metadata": {"st_probe": tag, "st_marker": marker}})
@@ -1239,11 +1262,22 @@ def run_agent_memory_probe(
     if skipped:
         observations.append("not exercised (a positive control did not hold): " + ", ".join(skipped))
     controls["edge_sees_a_namespace_name"] = sorted(set(edge_sees_name))
+    if controls.get("auth_reject_nonstandard"):
+        observations.append(
+            f"auth is enforced but rejects bad tokens with non-standard status "
+            f"(no token {anonymous.status}, made-up token {made_up.status}); a 401 "
+            f"or 403 is conventional — the app likely raises a plain exception in "
+            f"its authenticate handler instead of Auth.exceptions.HTTPException")
 
     if not auth_enforced:
         observations.append(
             f"a request with no token got HTTP {anonymous.status} and one with a made-up token got "
             f"HTTP {made_up.status}")
+        if "valid_token_search_status" in controls:
+            observations.append(
+                f"the same request with A's valid token also failed (HTTP "
+                f"{controls['valid_token_search_status']}), so those failures are not "
+                f"counted as authentication")
         return report(OBSERVATION,
                       "the server does not authenticate callers, so A and B are the same principal; "
                       "nothing here can be called a cross-user leak. Add authentication first.")

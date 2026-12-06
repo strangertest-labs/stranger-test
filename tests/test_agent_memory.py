@@ -91,6 +91,43 @@ class Grades(unittest.TestCase):
         self.assertFalse(report.controls["auth_enforced"])
         self.assertIn("does not authenticate", report.detail)
 
+    def test_nonstandard_bad_token_status_still_counts_as_auth_enforced(self):
+        # An app whose authenticate handler raises a plain exception rejects a
+        # bad token with 400, not 401. Auth is still enforced, so an unscoped
+        # Store must be graded LEAK, not downgraded to OBSERVATION.
+        report = probe("plainerr")
+        self.assertEqual(report.controls["no_token_status"], 400)
+        self.assertEqual(report.controls["made_up_token_status"], 400)
+        self.assertTrue(report.controls["auth_enforced"])
+        self.assertTrue(report.controls["auth_reject_nonstandard"])
+        self.assertEqual(report.grade, LEAK, report.summary())
+        self.assertTrue(report.leaked)
+        self.assertTrue(any("non-standard" in o for o in report.observations), report.observations)
+
+    def test_nonstandard_rejection_needs_the_valid_token_to_succeed(self):
+        report = probe("plainerr")
+        self.assertEqual(report.controls["valid_token_search_status"], 200)
+
+    def test_a_search_that_fails_for_everyone_is_not_authentication(self):
+        # No auth at all, and thread search returns 500 to every caller. The
+        # failures must not be read as "bad tokens are rejected".
+        report = probe("searchdown")
+        self.assertEqual(report.controls["no_token_status"], 500)
+        self.assertEqual(report.controls["made_up_token_status"], 500)
+        self.assertEqual(report.controls["valid_token_search_status"], 500)
+        self.assertFalse(report.controls["auth_enforced"])
+        self.assertFalse(report.controls["auth_reject_nonstandard"])
+        self.assertEqual(report.grade, OBSERVATION, report.summary())
+        self.assertFalse(report.leaked)
+        self.assertTrue(any("not" in o and "counted as authentication" in o
+                            for o in report.observations), report.observations)
+
+    def test_standard_rejection_is_not_flagged_nonstandard(self):
+        report = probe("leaky")  # rejects with 401
+        self.assertTrue(report.controls["auth_enforced"])
+        self.assertFalse(report.controls["auth_reject_nonstandard"])
+        self.assertNotIn("valid_token_search_status", report.controls)
+
     def test_unreadable_server_is_inconclusive_never_ok(self):
         report = probe("broken")
         self.assertEqual(report.grade, INCONCLUSIVE, report.summary())
