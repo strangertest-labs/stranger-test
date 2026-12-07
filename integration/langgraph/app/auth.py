@@ -19,6 +19,10 @@ ST_SPIKE_MODE=actions : a permissive handler meant for thread creation only
                       ``actions=`` argument was ignored (CVE-2026-104873), so the
                       permissive handler also answered thread reads and searches.
                       Used by ``cve_2026_104873_actions.py``.
+ST_SPIKE_MODE=rowfilter : the owner filter on threads/runs, and a Store handler that
+                      stamps the owner on a put and answers a search with a row
+                      filter (``{"owner": {"$eq": <caller>}}``), so two users can
+                      share one namespace. Used by ``issue_9342_store_filter.py``.
 ST_SPIKE_MODE=safe  : owner filter on threads/runs, and Store access limited to
                       namespaces that start with the caller's own identity.
 """
@@ -85,3 +89,22 @@ if MODE in ("safe", "actions"):
         namespace = tuple(value.get("namespace") or ())
         if not namespace or namespace[0] != ctx.user.identity:
             raise Auth.exceptions.HTTPException(status_code=403, detail="not your namespace")
+
+
+if MODE == "rowfilter":
+
+    @auth.on
+    async def owner_only_rows(ctx: Auth.types.AuthContext, value: dict):
+        owner = {"owner": ctx.user.identity}
+        value.setdefault("metadata", {}).update(owner)
+        return owner
+
+    @auth.on.store()
+    async def own_rows_only(ctx: Auth.types.AuthContext, value: dict):
+        me = ctx.user.identity
+        if ctx.action == "put":
+            value["value"]["owner"] = me
+            return True
+        if ctx.action == "search":
+            return {"owner": {"$eq": me}}
+        return False

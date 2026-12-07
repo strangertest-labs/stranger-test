@@ -77,12 +77,13 @@ second user tells the rows apart.
 ## Checked, and not turned into a test path
 
 [langgraph#9342](https://github.com/langchain-ai/langgraph/issues/9342)
-(reported by GitHub user ShiinaYuki; their finding, not ours) describes what happens when
+(reported by Xingtao Zou, Huazhong University of Science and Technology (HUST);
+his finding, not ours) describes what happens when
 an `@auth.on.store` search handler returns a row filter and the client sends a
 filter too: the server joins them under a top-level `$and` that no Store
 backend understands.
 
-We ran that setup on `langgraph-api` 0.19.3 and 0.20.0rc5 with ordinary data
+We ran that setup on `langgraph-api` 0.13.8, 0.19.3 and 0.20.0rc5 with ordinary data
 (two users, one item each in a shared namespace, in-memory store):
 
 | Search by B | What B gets |
@@ -97,10 +98,27 @@ assert that, so no path was added. If a backend ever starts treating the
 unknown `$and` as "match everything", the existing Store search paths would
 not catch it either, because they send no client filter. That is a known gap.
 
+The server test above used the in-memory store only. To see whether another
+backend behaves differently, we also gave the same composed filter straight to
+three Store backends, with no server in between (`langgraph-checkpoint` 4.3.2,
+`langgraph-checkpoint-sqlite` 3.1.3, `langgraph-checkpoint-postgres` 3.2.1 on
+PostgreSQL 16). Four ordinary rows, two per user, and eleven client filters:
+plain values, operators, a nested value, a list value, and an attempt to ask
+for the other user's rows.
+
+| Search by B | In-memory | SQLite | Postgres |
+|---|---|---|---|
+| no client filter, or an empty one | B's own rows | B's own rows | B's own rows |
+| any non-empty client filter (9 kinds) | nothing | error | nothing |
+
+No backend returned a row that belonged to the other user. This matches the
+table in the issue. It is a check of the Store libraries, not of a server
+running on Postgres, and it says nothing about data that is not ordinary.
+
 ## Limits
 
 - One sample app, the dev server, the in-memory runtime. Not the hosted
-  platform, not Postgres.
+  platform, and not a server backed by Postgres.
 - Five `langgraph-api` versions, not every release.
 - The warning's exact wording may change; the gate matches one phrase of it.
 
@@ -115,3 +133,14 @@ LANGGRAPH_BIN=$(which langgraph) ST_GATE_SCRATCH=/tmp/st-gate \
 
 It exits 0 when the three setups behave as in the 0.19.3 row, and 1 when any
 differs, which means the server changed.
+
+The issue 9342 server test runs the same way:
+
+```bash
+LANGGRAPH_BIN=$(which langgraph) ST_GATE_SCRATCH=/tmp/st-gate \
+  python3 integration/langgraph/issue_9342_store_filter.py
+```
+
+It exits 0 while a search with a client filter still returns nothing, and 1
+when that changes: either the two filters are now combined properly, or a
+search returned a row that belongs to the other user.

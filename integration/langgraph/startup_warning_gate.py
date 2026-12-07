@@ -28,6 +28,7 @@ Exit: 0 when every mode matches ``EXPECTED``; 1 when any mode differs;
 2 when the gate could not run.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -139,9 +140,13 @@ def _ready(base: str) -> bool:
         return False
 
 
-def run_mode(mode: str, port: int, langgraph_bin: str, scratch: str) -> dict:
-    from strangertest.agent_memory import run_agent_memory_probe
+@contextlib.contextmanager
+def serve(mode: str, port: int, langgraph_bin: str, scratch: str):
+    """Start ``langgraph dev`` for one auth mode; yield ``(base_url, log_path)``.
 
+    Loopback only, ports 4600-4699. The server's process group is always stopped
+    on the way out, and the log file is closed, so the caller can read it after.
+    """
     if not (4600 <= port <= 4699) or port in FORBIDDEN_PORTS:
         raise SystemExit(f"REFUSING: port {port} is outside 4600-4699 or reserved")
     for attempt in range(60):                         # a port just closed can take a while
@@ -172,8 +177,7 @@ def run_mode(mode: str, port: int, langgraph_bin: str, scratch: str) -> dict:
             time.sleep(0.5)
         else:
             raise RuntimeError("the server never became ready")
-        report = run_agent_memory_probe(base, TOKENS[0], TOKENS[1], authorized=True,
-                                        **AGENT).to_dict()
+        yield base, log_path
     finally:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -185,6 +189,14 @@ def run_mode(mode: str, port: int, langgraph_bin: str, scratch: str) -> dict:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=10)
         log.close()
+
+
+def run_mode(mode: str, port: int, langgraph_bin: str, scratch: str) -> dict:
+    from strangertest.agent_memory import run_agent_memory_probe
+
+    with serve(mode, port, langgraph_bin, scratch) as (base, log_path):
+        report = run_agent_memory_probe(base, TOKENS[0], TOKENS[1], authorized=True,
+                                        **AGENT).to_dict()
     with open(log_path, errors="replace") as handle:
         warning = parse_startup_log(handle.read())
     return {"warning": warning, "grade": report["grade"], "detail": report["detail"],

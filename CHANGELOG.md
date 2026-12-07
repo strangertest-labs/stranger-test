@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.12
+
+- **Issue 9342 record** (`integration/langgraph/issue_9342_store_filter.py`):
+  records, per `langgraph-api` version, how a Store search answers when the
+  app's row filter meets a client filter (langgraph issue 9342, reported by
+  Xingtao Zou). Recorded on 0.13.8, 0.19.3 and 0.20.0rc5: the search
+  returns nothing, so it fails closed. The sample app has a new setup,
+  `rowfilter`.
+- **Three storage backends** (`docs/LANGGRAPH-STARTUP-WARNING.md`): the same
+  composed filter given straight to the in-memory, SQLite and Postgres stores.
+  None returns the other user's row with ordinary data.
+- **README**: the first screen now describes a two-user regression test and
+  the LangGraph startup-warning gap, and a new section, "What this test cannot
+  see", lists the limits.
+
 ## 0.4.11
 
 - **`confirm --sarif`**: the two-identity findings can be written as SARIF 2.1.0.

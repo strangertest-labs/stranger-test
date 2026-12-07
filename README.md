@@ -1,17 +1,28 @@
 # Stranger Test
 
-**Can user B read user A's data in your AI app? A two-user test that finds out.**
+**Can user B read user A's data in your AI app? A two-user regression test that checks, on every release.**
 
 [![PyPI](https://img.shields.io/pypi/v/stranger-test)](https://pypi.org/project/stranger-test/)
 [![Python](https://img.shields.io/pypi/pyversions/stranger-test)](https://pypi.org/project/stranger-test/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![selftest](https://github.com/strangertest-labs/stranger-test/actions/workflows/selftest.yml/badge.svg)](https://github.com/strangertest-labs/stranger-test/actions/workflows/selftest.yml)
 
-Tenant isolation testing for **LangGraph agent servers**, **MCP servers and
-gateways**, and **LLM semantic caches**. It is the two-account access check that
-a penetration tester does by hand (IDOR / BOLA, cross-tenant access), made
-repeatable: sign in as two test users and see whether one can read the other's
-threads, memory, tool state or cached answers.
+Sign in as two test users and see whether one can read, or change, the other's
+threads and Store items. It is the two-account access check a penetration
+tester does by hand (IDOR / BOLA, cross-tenant access), made repeatable, so
+you can run it in CI and catch the day an upgrade or a new handler breaks
+isolation.
+
+A LangGraph server allows any path your `@auth.on` handlers do not cover. Since
+`langgraph-api` 0.10 it warns at startup about a missing handler, but only when
+at least one handler exists: an app that authenticates callers and registers
+none starts with no warning and is open to every signed-in user
+([what we measured, by version](docs/LANGGRAPH-STARTUP-WARNING.md)). A quiet
+log is not proof. A read as a second user is evidence.
+
+The same test also covers **MCP servers and gateways** and **LLM semantic
+caches**; see [How it decides](#how-it-decides). It has limits, listed under
+[What this test cannot see](#what-this-test-cannot-see).
 
 See it catch a leak, with nothing to set up. This starts two small practice
 servers on your own machine, one leaky and one safe:
@@ -87,6 +98,30 @@ was tested, by whom, when, each path's result, what was not tested, and how to
 repeat it. `--evidence-summary` writes a **short summary** of the same run,
 under half the length, to hand to someone who will not read four pages. It supplements an independent penetration test; it does not replace
 one. See [docs/EVIDENCE.md](docs/EVIDENCE.md).
+
+## What this test cannot see
+
+A two-user test over HTTP only sees the paths it runs and the data it stores
+while running them. Read an **OK** as "on these paths, with this data, user B
+did not get user A's marker". It is not a proof that the access rules are
+right.
+
+It can miss:
+
+- **Failures that need a particular state.** A leak that appears only after
+  an earlier operation, or only for data shaped in an unusual way, will not
+  show up unless a path creates that state.
+- **Differences between storage backends.** A result against the in-memory
+  dev server says nothing about the same app on Postgres. Run the test against
+  the backend you deploy.
+- **Rules that fail safely.** A filter that returns nothing when it should
+  return the caller's own rows is a bug, and this test does not report it,
+  because nobody read anyone else's data. [One recorded example](docs/LANGGRAPH-STARTUP-WARNING.md#checked-and-not-turned-into-a-test-path).
+- **Paths outside the server API**, such as a tool that takes a user id from
+  the model's output.
+
+Reading the handler code and testing the storage backend directly cover what
+this test does not. Use them together.
 
 ## Who it is for
 
