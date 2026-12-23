@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.13
+
+- **agent-memory: thread search asked three more ways.** The thread search path
+  only tried a plain listing. A server can scope that and still answer a
+  filtered or a later-page search from every user's threads. New read paths,
+  each with user A's own control:
+  - `thread_search_metadata`: search by a metadata value A set.
+  - `thread_search_status`: search by status.
+  - `thread_search_page`: ask for a later page of the list. It needs
+    `--write-paths`, because it adds one empty thread of A's so that a later
+    page exists; without the flag it is `NOT_RUN`.
+- **Practice server**: thread search honours `metadata`, `status`, `offset`,
+  `limit` and `sort_order`. Two new modes, `filterbug` and `pagebug`, scope the
+  plain listing but not the filtered or the later-page search.
+- Run against a real `langgraph dev` server (langgraph-api 0.18.4): all four
+  search paths leak on an app that only authenticates and are clean on an app
+  with a threads handler.
+
 ## 0.4.12
 
 - **Issue 9342 record** (`integration/langgraph/issue_9342_store_filter.py`):

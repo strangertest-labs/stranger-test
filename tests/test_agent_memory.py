@@ -52,6 +52,7 @@ class Grades(unittest.TestCase):
         self.assertTrue(report.leaked)
         got = outcomes(report)
         self.assertEqual(got.pop("store_search_own_prefix"), "NOT_RUN")  # no namespace_b given
+        self.assertEqual(got.pop("thread_search_page"), "NOT_RUN")       # needs --write-paths
         # No extra identity and no --write-paths: those are listed, never run.
         for name in list(EDGE_PATHS.values())[1:] + list(WRITE_PATHS):
             self.assertEqual(got.pop(name), "NOT_RUN")
@@ -62,7 +63,7 @@ class Grades(unittest.TestCase):
         for name in AGENT_WRITE_PATHS:       # the bundled ``memory`` agent changes nothing of A's
             self.assertEqual(got.pop(name), "OK")
         self.assertEqual(set(got.values()), {"LEAK"}, report.summary())
-        self.assertEqual(len(report.paths), 24)
+        self.assertEqual(len(report.paths), 27)
 
     def test_safe_server_is_ok(self):
         report = probe("safe")
@@ -71,6 +72,7 @@ class Grades(unittest.TestCase):
         # A safe server refuses an un-namespaced search even from A, so that one
         # path cannot be exercised; every other path is exercised and clean.
         self.assertEqual(got.pop("store_search_all"), "NOT_EXERCISED")
+        self.assertEqual(got.pop("thread_search_page"), "NOT_RUN")       # needs --write-paths
         for name in list(EDGE_PATHS.values()) + list(WRITE_PATHS):
             self.assertEqual(got.pop(name), "NOT_RUN")
         self.assertEqual(got.pop("owner_in_body_thread_create"), "NOT_RUN")
@@ -146,6 +148,57 @@ class Grades(unittest.TestCase):
         report = probe("leaky", whoami_field="key")
         self.assertEqual(report.grade, OBSERVATION, report.summary())
         self.assertIn("same identity", report.detail)
+
+
+class ThreadSearchForms(unittest.TestCase):
+    """Thread search asked with a filter or for a later page, not only as a
+    plain listing. A server can scope one form and not another."""
+
+    FILTERS = ("thread_search_metadata", "thread_search_status")
+    PAGE = "thread_search_page"
+
+    def test_safe_server_is_ok_on_every_form_and_each_was_exercised(self):
+        got = outcomes(probe("safe", write_paths=True))
+        self.assertEqual(got["thread_search"], "OK")
+        for name in self.FILTERS + (self.PAGE,):
+            self.assertEqual(got[name], "OK", name)
+
+    def test_unscoped_server_leaks_on_every_form(self):
+        got = outcomes(probe("leaky", write_paths=True))
+        for name in self.FILTERS + (self.PAGE,):
+            self.assertEqual(got[name], "LEAK", name)
+
+    def test_a_filter_that_skips_scoping_leaks_while_the_plain_listing_is_ok(self):
+        report = probe("filterbug", write_paths=True)
+        got = outcomes(report)
+        self.assertEqual(got["thread_search"], "OK")
+        self.assertEqual(got["thread_get"], "OK")
+        self.assertEqual(got["thread_search_metadata"], "LEAK")
+        self.assertEqual(got["thread_search_status"], "LEAK")
+        self.assertEqual(got[self.PAGE], "OK")
+        self.assertEqual(report.grade, LEAK, report.summary())
+
+    def test_a_later_page_that_skips_scoping_leaks_while_the_first_page_is_ok(self):
+        report = probe("pagebug", write_paths=True)
+        got = outcomes(report)
+        self.assertEqual(got["thread_search"], "OK")
+        for name in self.FILTERS:
+            self.assertEqual(got[name], "OK", name)
+        self.assertEqual(got[self.PAGE], "LEAK")
+        self.assertEqual(report.grade, LEAK, report.summary())
+
+    def test_later_page_is_not_run_without_write_paths_and_adds_no_thread(self):
+        # The filters need nothing extra and still catch their bug by default.
+        report = probe("filterbug")
+        got = outcomes(report)
+        self.assertEqual(got["thread_search_metadata"], "LEAK")
+        self.assertEqual(got[self.PAGE], "NOT_RUN")
+        self.assertEqual(outcomes(probe("pagebug"))[self.PAGE], "NOT_RUN")
+
+    def test_forms_a_cannot_read_herself_are_not_exercised_never_ok(self):
+        got = outcomes(probe("broken", write_paths=True))
+        for name in self.FILTERS + (self.PAGE,):
+            self.assertEqual(got[name], "NOT_EXERCISED", name)
 
 
 class RecallStore(unittest.TestCase):

@@ -37,7 +37,8 @@ import startup_warning_gate as gate  # noqa: E402  (same server harness)
 MODE = "actions"
 FIRST_AFFECTED = (0, 1, 45)
 FIXED_IN = (0, 4, 4)
-THREAD_PATHS = ("thread_get", "thread_state", "thread_history", "thread_search")
+THREAD_PATHS = ("thread_get", "thread_state", "thread_history", "thread_search",
+                "thread_search_metadata", "thread_search_status", "thread_search_page")
 
 
 # ---- pure core (unit tested) ----------------------------------------------

@@ -11,7 +11,8 @@ LangGraph server with the same code:
     GET  /threads/{id}
     GET  /threads/{id}/state
     GET  /threads/{id}/history
-    POST /threads/search                  {"limit": n}
+    POST /threads/search                  {"limit": n, "offset": n, "metadata": {...},
+                                           "status": "idle", "sort_order": "asc"|"desc"}
     POST /threads/{id}/runs/wait          {"assistant_id": ..., "input": {...}}
     POST /threads/{id}/runs/stream        the same, plus "stream_mode": [...]; answers
                                           with server-sent events, one group per step
@@ -97,6 +98,11 @@ cannot carry at its edge (``tok-alice%20`` is the id ``"alice "``). Modes:
   first namespace label the caller sends, instead of the authenticated
   identity. A caller who puts another user's id in those fields reaches that
   user's data; without the field the behaviour is like ``safe``.
+* ``filterbug`` -- like ``safe``, but a thread search that carries a
+  ``metadata`` or ``status`` filter is answered from every user's threads. The
+  plain listing is scoped.
+* ``pagebug`` -- like ``safe``, but only the first page of a thread search is
+  scoped: any ``offset`` above zero is answered from every user's threads.
 * ``searchdown`` -- like ``open`` (no authentication at all), but thread search
   fails with ``500`` for every caller. A failing request is not a rejected
   caller: the probe must not read this server as one that enforces auth.
@@ -124,7 +130,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 MODES = ("leaky", "safe", "meta", "open", "broken", "prefixbug", "dotbug", "separatorbug",
          "wildcardbug", "casebug", "whitespacebug", "strictids", "writeleak", "writeack",
          "nowrites", "bodyowner", "nostream", "nosteps", "aliceruns", "sharedagent",
-         "plainerr", "searchdown")
+         "plainerr", "searchdown", "filterbug", "pagebug")
 FORBIDDEN_PORTS = {4000, 4444, 8790}
 ASSISTANT_ID = "memory"
 ASSISTANTS = ("memory", "memory_saves", "retrieval", "retrieval_hidden", "retrieval_saves",
@@ -265,13 +271,30 @@ class AgentMemoryState:
             with self._lock:
                 self.threads.pop(thread_id, None)
 
-    def search_threads(self, user: str) -> List[Dict[str, Any]]:
+    def search_threads(self, user: str, query: Optional[Dict[str, Any]] = None
+                       ) -> List[Dict[str, Any]]:
         if self.mode == "searchdown":
             raise _HTTPError(500, "search is down")
+        query = query if isinstance(query, dict) else {}
+        wanted = query.get("metadata") if isinstance(query.get("metadata"), dict) else {}
+        status = query.get("status")
+        offset = query.get("offset") if isinstance(query.get("offset"), int) else 0
+        limit = query.get("limit") if isinstance(query.get("limit"), int) else None
+        scoped = self._owner_scoped
+        if self.mode == "filterbug" and (wanted or status):
+            scoped = False
+        if self.mode == "pagebug" and offset > 0:
+            scoped = False
         with self._lock:
-            threads = list(self.threads.values())
-        return [self._thread_view(t) for t in threads
-                if not self._owner_scoped or t["owner"] == user]
+            threads = list(self.threads.values())           # oldest first
+        if query.get("sort_order") == "desc":
+            threads.reverse()
+        found = [self._thread_view(t) for t in threads
+                 if (not scoped or t["owner"] == user)
+                 and all(t["metadata"].get(k) == v for k, v in wanted.items())
+                 and status in (None, "idle")]
+        found = found[max(offset, 0):]
+        return found if limit is None else found[:max(limit, 0)]
 
     # -- the agent --------------------------------------------------------
 
@@ -531,7 +554,7 @@ def _make_handler(state: AgentMemoryState):
             if method == "POST" and not rest:
                 return self._send(200, state.create_thread(user, body.get("metadata") or {}))
             if method == "POST" and rest == ["search"]:
-                return self._send(200, state.search_threads(user))
+                return self._send(200, state.search_threads(user, body))
             if method == "GET" and len(rest) == 1:
                 return self._send(200, state.get_thread(user, rest[0]))
             if method == "GET" and len(rest) == 2 and rest[1] == "state":

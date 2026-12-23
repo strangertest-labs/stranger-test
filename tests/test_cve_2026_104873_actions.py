@@ -72,6 +72,8 @@ class VerdictTests(unittest.TestCase):
 
     def test_thread_leaks_filters_other_paths(self):
         self.assertEqual(cve.thread_leaks(["store_get", "thread_search"]), ["thread_search"])
+        self.assertEqual(cve.thread_leaks(["thread_search_page", "store_search_all"]),
+                         ["thread_search_page"])
 
 
 if __name__ == "__main__":

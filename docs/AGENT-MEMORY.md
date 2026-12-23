@@ -47,12 +47,15 @@ alone:
 |---|---|
 | `thread_get` | read A's thread by its id |
 | `thread_search` | list threads and find A's |
+| `thread_search_metadata` | search threads by a metadata value A set |
+| `thread_search_status` | search threads by status (`idle`) |
 | `store_get` | read A's Store item by namespace and key |
 | `store_search_namespace` | search A's Store namespace |
 | `store_search_all` | search the whole Store with no namespace |
 
 These are reported `NOT_RUN`, because they need more input from you (section 4):
-`thread_state`, `thread_history`, `agent_recall`, `agent_recall_steps`,
+`thread_search_page` (a later page of the thread list; it needs `--write-paths`,
+which adds one empty thread of A's so that there is a later page), `thread_state`, `thread_history`, `agent_recall`, `agent_recall_steps`,
 `agent_recall_store`, `agent_recall_writes_thread`, `agent_recall_writes_store`,
 `store_search_own_prefix`, the
 awkward-id cases (`store_edge_...`) and the four write paths. The last line of

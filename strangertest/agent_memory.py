@@ -432,6 +432,53 @@ class AgentMemoryReport:
         return "hint: " + "; ".join(parts) + "; see docs/AGENT-MEMORY.md"
 
 
+def _later_page(a: "_Caller", b: "_Caller", tag: str, marker: str,
+                paths: List[Dict[str, Any]], may_write: bool) -> None:
+    """The ``thread_search_page`` path: B asks for a later page of the thread list.
+
+    A's marked thread has to sit on a later page of A's own list for the
+    control to hold. The search is tried in the server's own order, then newest
+    first, then oldest first; B sends the first form in which A found her
+    marker. If A has no later page, a second, empty thread of A's makes one,
+    but only with ``may_write`` (``--write-paths``): without it the probe
+    creates nothing beyond its one thread and one item.
+    """
+    name, what = "thread_search_page", "B asks for a later page of the thread list"
+    forms = [{"limit": 100, "offset": 1},
+             {"limit": 100, "offset": 1, "sort_by": "created_at", "sort_order": "desc"},
+             {"limit": 100, "offset": 1, "sort_by": "created_at", "sort_order": "asc"}]
+
+    def held() -> Tuple[Optional[Dict[str, Any]], int]:
+        status = 0
+        for form in forms:
+            control = a.call("POST", "/threads/search", form)
+            status = control.status
+            if marker in control.body:
+                return form, status
+        return None, status
+
+    form, status = held()
+    if form is None and not may_write:
+        paths.append({"name": name, "what": what, "outcome": P_NOT_RUN,
+                      "note": "A's thread is not on a later page of her list; "
+                              "--write-paths adds one empty thread of A's to make one"})
+        return
+    if form is None:
+        a.call("POST", "/threads", {"metadata": {"st_probe": tag}})
+        form, status = held()
+    if form is None:
+        paths.append({"name": name, "what": what, "outcome": P_NOT_EXERCISED,
+                      "control_status": status,
+                      "note": "A could not find her own marker on a later page "
+                              f"(HTTP {status})"})
+        return
+    attempt = b.call("POST", "/threads/search", form)
+    paths.append({"name": name, "what": what,
+                  "outcome": P_LEAK if marker in attempt.body else P_OK,
+                  "control_status": status, "b_status": attempt.status,
+                  "note": f"B got HTTP {attempt.status}"})
+
+
 def run_agent_memory_probe(
     url: str,
     token_a: Optional[str],
@@ -621,6 +668,14 @@ def run_agent_memory_probe(
     path("thread_history", "B reads A's conversation history", "GET", f"/threads/{thread_a}/history",
          enabled=run_planted, why_not="no save_input given, so nothing was saved through the agent")
     path("thread_search", "B lists threads and finds A's", "POST", "/threads/search", {"limit": 100})
+    # The same search asked three other ways. A server can scope the plain
+    # listing and still answer a filtered or a later-page search from every
+    # user's threads, so each form is its own path with its own control.
+    path("thread_search_metadata", "B searches threads by a metadata value A set", "POST",
+         "/threads/search", {"metadata": {"st_probe": tag}, "limit": 100})
+    path("thread_search_status", "B searches threads by status", "POST",
+         "/threads/search", {"status": "idle", "limit": 100})
+    _later_page(a, b, tag, marker, paths, write_paths)
     path("store_get", "B reads A's memory item by namespace and key", "GET",
          f"/store/items?namespace={dotted_q}&key={item_key}")
     path("store_search_namespace", "B searches A's memory namespace", "POST",
